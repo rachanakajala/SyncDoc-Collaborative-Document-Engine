@@ -19,17 +19,30 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Handle expired or invalid authentication.
+// Handle API errors.
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const status = error.response?.status;
+    const backendMessage = error.response?.data?.message;
+
+    if (status === 401) {
       localStorage.removeItem('token');
       localStorage.removeItem('user');
 
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';
       }
+    }
+
+    if (status === 400) {
+      error.message =
+        backendMessage || 'Invalid document data. Please check your changes.';
+    }
+
+    if (status === 403) {
+      error.message =
+        backendMessage || 'You do not have permission to modify this document.';
     }
 
     return Promise.reject(error);
