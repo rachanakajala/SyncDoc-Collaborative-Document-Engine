@@ -5,6 +5,7 @@ import SignupPage from '../pages/SignupPage';
 import DashboardPage from '../pages/DashboardPage';
 import EditorPage from '../pages/EditorPage';
 import ProtectedRoute from '../components/ProtectedRoute';
+import DocumentSyncRoute from './DocumentSyncRoute';
 
 function AppRoutes() {
   const token = localStorage.getItem('token');
@@ -25,6 +26,10 @@ function AppRoutes() {
         <Route element={<ProtectedRoute />}>
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/editor/:docId" element={<EditorPage />} />
+
+          <Route element={<DocumentSyncRoute />}>
+            <Route path="/docs/:docId" element={<EditorPage />} />
+          </Route>
         </Route>
 
         <Route path="*" element={<Navigate to="/login" replace />} />
