@@ -33,16 +33,21 @@ api.interceptors.response.use(
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';
       }
-    }
 
-    if (status === 400) {
+      error.message =
+        backendMessage || 'Your session has expired. Please log in again.';
+    } else if (status === 400) {
       error.message =
         backendMessage || 'Invalid document data. Please check your changes.';
-    }
-
-    if (status === 403) {
+    } else if (status === 403) {
       error.message =
-        backendMessage || 'You do not have permission to modify this document.';
+        backendMessage || 'You do not have permission to access this resource.';
+    } else if (status === 404) {
+      error.message =
+        backendMessage || 'The requested document or resource was not found.';
+    } else if (!error.response) {
+      error.message =
+        'Network Error: Unable to connect to the backend server.';
     }
 
     return Promise.reject(error);
