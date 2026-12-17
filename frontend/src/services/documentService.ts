@@ -1,5 +1,10 @@
 
 import api from './api';
+import {
+  hydrateYDocFromAST,
+  type ASTNode as YjsASTNode,
+} from '../sync/yDocManager';
+import type * as Y from 'yjs';
 
 export interface ASTNode {
   id?: string;
@@ -13,47 +18,77 @@ export interface DocumentPayload {
   content: string;
 }
 
+export interface DocumentSummary {
+  docId: string;
+  title: string;
+  ownerUserId: string;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DocumentResponse extends DocumentSummary {
+  ast: ASTNode;
+  rawContent: string;
+}
+
 const documentService = {
-  // Create a document with serialized AST content.
-  async createDocument(title: string, astRoot: ASTNode) {
-    const payload: DocumentPayload = {
+  async createDocument(
+    title: string,
+    astRoot: ASTNode
+  ): Promise<DocumentResponse> {
+    const response = await api.post('/api/docs', {
       title,
       content: JSON.stringify(astRoot),
-    };
+    } satisfies DocumentPayload);
 
-    const response = await api.post('/api/documents', payload);
     return response.data;
   },
 
-  // Update a document and its AST content.
+  async getDocuments(): Promise<DocumentSummary[]> {
+    const response = await api.get('/api/docs');
+    return response.data;
+  },
+
+  async getDocument(docId: string): Promise<DocumentResponse> {
+    const response = await api.get(
+      `/api/docs/${encodeURIComponent(docId)}`
+    );
+
+    return response.data;
+  },
+
+  async loadDocumentIntoYDoc(
+    docId: string,
+    ydoc: Y.Doc
+  ): Promise<DocumentResponse> {
+    const document = await this.getDocument(docId);
+
+    if (!document.ast) {
+      throw new Error('The server response does not contain a document AST.');
+    }
+
+    hydrateYDocFromAST(ydoc, document.ast as YjsASTNode);
+
+    return document;
+  },
+
   async updateDocument(
     docId: string,
     title: string,
     astRoot: ASTNode
-  ) {
-    const payload: DocumentPayload = {
-      title,
-      content: JSON.stringify(astRoot),
-    };
-
+  ): Promise<DocumentResponse> {
     const response = await api.put(
       `/api/documents/${encodeURIComponent(docId)}`,
-      payload
+      {
+        title,
+        content: JSON.stringify(astRoot),
+      } satisfies DocumentPayload
     );
 
     return response.data;
   },
 
-  // Retrieve a saved document.
-  async getDocument(docId: string) {
-    const response = await api.get(
-      `/api/documents/${encodeURIComponent(docId)}`
-    );
-
-    return response.data;
-  },
-
-  // Convert the stored JSON string back into an AST.
   parseDocumentContent(content: string): ASTNode {
     const parsed: unknown = JSON.parse(content);
 
