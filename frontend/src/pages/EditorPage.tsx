@@ -1,24 +1,72 @@
 
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import hljs from 'highlight.js/lib/core';
+import javascript from 'highlight.js/lib/languages/javascript';
+import typescript from 'highlight.js/lib/languages/typescript';
+import java from 'highlight.js/lib/languages/java';
+import python from 'highlight.js/lib/languages/python';
+import sql from 'highlight.js/lib/languages/sql';
+import json from 'highlight.js/lib/languages/json';
+import bash from 'highlight.js/lib/languages/bash';
+import html from 'highlight.js/lib/languages/xml';
+import css from 'highlight.js/lib/languages/css';
+import 'highlight.js/styles/github-dark.css';
+
+hljs.registerLanguage('javascript', javascript);
+hljs.registerLanguage('typescript', typescript);
+hljs.registerLanguage('java', java);
+hljs.registerLanguage('python', python);
+hljs.registerLanguage('sql', sql);
+hljs.registerLanguage('json', json);
+hljs.registerLanguage('bash', bash);
+hljs.registerLanguage('html', html);
+hljs.registerLanguage('xml', html);
+hljs.registerLanguage('css', css);
+
 import documentService from '../services/documentService';
+import { useEditor } from '../context/EditorContext';
+
 import {
   getYDoc,
   getDocumentBlocks,
   getASTFromYDoc,
   updateBlockText,
-  type DocumentBlock,
+  addParagraph,
+  addHeading,
+  addBlockAfter,
+  deleteBlock,
+  moveBlock,
+  updateBlockType,
+  updateBlockLevel,
+  addCodeBlock,
+  updateBlockLanguage,
+  addBulletList,
+  addListItem,
+  updateListItem,
+  deleteListItem,
+  type ListItem,
 } from '../sync/yDocManager';
 
 function EditorPage() {
   const { docId } = useParams<{ docId: string }>();
+const [isLocalDemo, setIsLocalDemo] = useState(false);
 
-  const [title, setTitle] = useState('');
-  const [blocks, setBlocks] = useState<DocumentBlock[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const {
+    setActiveDocId,
+    title,
+    setTitle,
+    blocks,
+    setBlocks,
+    loading,
+    setLoading,
+    saving,
+    setSaving,
+    error,
+    setError,
+    message,
+    setMessage,
+  } = useEditor();
 
   useEffect(() => {
     let isMounted = true;
@@ -31,8 +79,10 @@ function EditorPage() {
       }
 
       try {
+        setActiveDocId(docId);
         setLoading(true);
         setError('');
+        setMessage('');
 
         const ydoc = getYDoc(docId);
         const document =
@@ -42,14 +92,61 @@ function EditorPage() {
           setTitle(document.title);
           setBlocks(getDocumentBlocks(ydoc));
         }
-      } catch (err) {
+      } catch {
         if (isMounted) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : 'Unable to load this document.',
+          const ydoc = getYDoc(docId);
+
+          addHeading(ydoc, 2);
+          let demoBlocks = getDocumentBlocks(ydoc);
+          updateBlockText(
+            ydoc,
+            demoBlocks[0].id,
+            'Welcome to the SyncDoc Editor',
           );
-        }
+
+          addParagraph(ydoc);
+          demoBlocks = getDocumentBlocks(ydoc);
+          updateBlockText(
+            ydoc,
+            demoBlocks[1].id,
+            'This is a local demo document. You can test editing without the backend.',
+          );
+
+          addCodeBlock(ydoc, 'javascript');
+          demoBlocks = getDocumentBlocks(ydoc);
+          const codeBlock = demoBlocks.find(
+            (block) => block.type === 'code_block',
+          );
+          if (codeBlock) {
+            updateBlockText(
+              ydoc,
+              codeBlock.id,
+              'function greet() {\\n  return "Hello SyncDoc!";\\n}',
+            );
+          }
+
+          addBulletList(ydoc);
+          demoBlocks = getDocumentBlocks(ydoc);
+          const listBlock = demoBlocks.find(
+            (block) => block.type === 'bullet_list',
+          );
+          const firstItem = listBlock?.children?.[0] as ListItem | undefined;
+
+          if (listBlock && firstItem) {
+            updateListItem(
+              ydoc,
+              listBlock.id,
+              firstItem.id,
+              'Test bullet list editing',
+            );
+          }
+
+          setTitle('SyncDoc Local Demo');
+          setBlocks(getDocumentBlocks(ydoc));
+          setIsLocalDemo(true);
+          setError('');
+          setMessage('Local demo mode: changes are not saved to the backend.');
+               }
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -60,15 +157,138 @@ function EditorPage() {
     return () => {
       isMounted = false;
     };
-  }, [docId]);
+  }, [
+    docId,
+    setActiveDocId,
+    setTitle,
+    setBlocks,
+    setLoading,
+    setError,
+    setMessage,
+  ]);
+
+  function refreshBlocks() {
+    if (!docId) return;
+
+    setBlocks(getDocumentBlocks(getYDoc(docId)));
+    setMessage('');
+    setError('');
+  }
 
   function handleBlockChange(blockId: string, text: string) {
     if (!docId) return;
 
-    const ydoc = getYDoc(docId);
-    updateBlockText(ydoc, blockId, text);
-    setBlocks(getDocumentBlocks(ydoc));
+    updateBlockText(getYDoc(docId), blockId, text);
+    setBlocks(getDocumentBlocks(getYDoc(docId)));
     setMessage('');
+  }
+
+  function handleAddParagraph() {
+    if (!docId) return;
+    addParagraph(getYDoc(docId));
+    refreshBlocks();
+  }
+
+  function handleAddHeading() {
+    if (!docId) return;
+    addHeading(getYDoc(docId), 2);
+    refreshBlocks();
+  }
+
+  function handleAddCodeBlock() {
+    if (!docId) return;
+    addCodeBlock(getYDoc(docId), 'javascript');
+    refreshBlocks();
+  }
+
+  function handleAddBulletList() {
+    if (!docId) return;
+    addBulletList(getYDoc(docId));
+    refreshBlocks();
+  }
+
+  function handleAddBlockAfter(blockId: string) {
+    if (!docId) return;
+    addBlockAfter(getYDoc(docId), blockId, 'paragraph');
+    refreshBlocks();
+  }
+
+  function handleHeadingLevelChange(blockId: string, level: number) {
+    if (!docId) return;
+    updateBlockLevel(getYDoc(docId), blockId, level);
+    refreshBlocks();
+  }
+
+  function handleLanguageChange(blockId: string, language: string) {
+    if (!docId) return;
+    updateBlockLanguage(getYDoc(docId), blockId, language);
+    refreshBlocks();
+  }
+
+  function handleAddListItem(blockId: string) {
+    if (!docId) return;
+    addListItem(getYDoc(docId), blockId);
+    refreshBlocks();
+  }
+
+  function handleListItemChange(
+    blockId: string,
+    itemId: string,
+    text: string,
+  ) {
+    if (!docId) return;
+
+    updateListItem(getYDoc(docId), blockId, itemId, text);
+    setBlocks(getDocumentBlocks(getYDoc(docId)));
+    setMessage('');
+  }
+
+  function handleListItemBackspace(
+    blockId: string,
+    itemId: string,
+    items: ListItem[],
+  ) {
+    if (!docId) return;
+
+    const ydoc = getYDoc(docId);
+
+    if (items.length > 1) {
+      deleteListItem(ydoc, blockId, itemId);
+    } else {
+      updateBlockType(ydoc, blockId, 'paragraph');
+      updateBlockText(ydoc, blockId, '');
+    }
+
+    refreshBlocks();
+  }
+
+  function handleDeleteBlock(blockId: string) {
+    if (!docId) return;
+    deleteBlock(getYDoc(docId), blockId);
+    refreshBlocks();
+  }
+
+  function handleMoveBlock(blockId: string, direction: -1 | 1) {
+    if (!docId) return;
+    moveBlock(getYDoc(docId), blockId, direction);
+    refreshBlocks();
+  }
+
+  function handleBlockTypeChange(blockId: string, type: string) {
+    if (!docId) return;
+
+    updateBlockType(getYDoc(docId), blockId, type, 2);
+    refreshBlocks();
+  }
+
+  function getHighlightedCode(code: string, language: string) {
+    if (!code) return '';
+
+    if (hljs.getLanguage(language)) {
+      return hljs.highlight(code, { language }).value;
+    }
+
+    return hljs.highlightAuto(code).value;
   }
 
   async function handleSave() {
@@ -79,15 +299,15 @@ function EditorPage() {
       setError('');
       setMessage('');
 
-      const ydoc = getYDoc(docId);
-      const ast = getASTFromYDoc(ydoc);
-
+      const ast = getASTFromYDoc(getYDoc(docId));
       await documentService.updateDocument(docId, title, ast);
 
       setMessage('Document saved successfully.');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Unable to save the document.',
+        err instanceof Error
+          ? err.message
+          : 'Unable to save the document.',
       );
     } finally {
       setSaving(false);
@@ -97,6 +317,11 @@ function EditorPage() {
   return (
     <main>
       <h1>Document Editor</h1>
+{isLocalDemo && (
+  <p role="status">
+    Local Demo Mode — changes are temporary and will not be saved.
+  </p>
+)}
       <p>Document ID: {docId}</p>
 
       {loading && <p>Loading document...</p>}
@@ -117,27 +342,290 @@ function EditorPage() {
 
           <h2>Document Content</h2>
 
+          <div>
+            <button type="button" onClick={handleAddHeading}>
+              Add Heading
+            </button>
+
+            <button type="button" onClick={handleAddParagraph}>
+              Add Paragraph
+            </button>
+
+            <button type="button" onClick={handleAddCodeBlock}>
+              Insert Code Block
+            </button>
+
+            <button type="button" onClick={handleAddBulletList}>
+              Insert Bullet List
+            </button>
+          </div>
+
           {blocks.length === 0 ? (
             <p>This document has no content blocks yet.</p>
           ) : (
-            blocks.map((block) => (
-              <div key={block.id}>
-                <label htmlFor={`block-${block.id}`}>
-                  {block.type === 'heading' ? 'Heading' : 'Paragraph'}
-                </label>
-                <textarea
-                  id={`block-${block.id}`}
-                  value={block.text}
-                  onChange={(event) =>
-                    handleBlockChange(block.id, event.target.value)
-                  }
-                  rows={block.type === 'heading' ? 2 : 4}
-                />
-              </div>
-            ))
+            blocks.map((block, index) => {
+              const listItems = (block.children ?? []) as ListItem[];
+              const language = block.language ?? 'javascript';
+
+              return (
+                <div key={block.id}>
+                  <h3>Block {index + 1}</h3>
+
+                  {(block.type === 'paragraph' ||
+                    block.type === 'heading') && (
+                    <>
+                      <label htmlFor={`type-${block.id}`}>
+                        Block type
+                      </label>
+
+                      <select
+                        id={`type-${block.id}`}
+                        value={block.type}
+                        onChange={(event) =>
+                          handleBlockTypeChange(
+                            block.id,
+                            event.target.value,
+                          )
+                        }
+                      >
+                        <option value="paragraph">Paragraph</option>
+                        <option value="heading">Heading</option>
+                      </select>
+                    </>
+                  )}
+
+                  {block.type === 'heading' && (
+                    <>
+                      <label htmlFor={`level-${block.id}`}>
+                        Heading level
+                      </label>
+
+                      <select
+                        id={`level-${block.id}`}
+                        value={block.level ?? 2}
+                        onChange={(event) =>
+                          handleHeadingLevelChange(
+                            block.id,
+                            Number(event.target.value),
+                          )
+                        }
+                      >
+                        <option value={1}>H1</option>
+                        <option value={2}>H2</option>
+                        <option value={3}>H3</option>
+                      </select>
+                    </>
+                  )}
+
+                  {(block.type === 'paragraph' ||
+                    block.type === 'heading') && (
+                    <>
+                      <label htmlFor={`block-${block.id}`}>
+                        {block.type === 'heading'
+                          ? `Heading (Level ${block.level ?? 2})`
+                          : 'Paragraph content'}
+                      </label>
+
+                      <textarea
+                        id={`block-${block.id}`}
+                        value={block.text}
+                        onChange={(event) =>
+                          handleBlockChange(
+                            block.id,
+                            event.target.value,
+                          )
+                        }
+                        onKeyDown={(event) => {
+                          if (
+                            event.key === 'Enter' &&
+                            !event.shiftKey
+                          ) {
+                            event.preventDefault();
+                            handleAddBlockAfter(block.id);
+                          }
+                        }}
+                        rows={block.type === 'heading' ? 2 : 4}
+                      />
+                    </>
+                  )}
+
+                  {block.type === 'code_block' && (
+                    <div>
+                      <label htmlFor={`language-${block.id}`}>
+                        Programming language
+                      </label>
+
+                      <select
+                        id={`language-${block.id}`}
+                        value={language}
+                        onChange={(event) =>
+                          handleLanguageChange(
+                            block.id,
+                            event.target.value,
+                          )
+                        }
+                      >
+                        <option value="javascript">JavaScript</option>
+                        <option value="typescript">TypeScript</option>
+                        <option value="java">Java</option>
+                        <option value="python">Python</option>
+                        <option value="sql">SQL</option>
+                        <option value="json">JSON</option>
+                        <option value="bash">Bash</option>
+                        <option value="html">HTML</option>
+                        <option value="css">CSS</option>
+                        <option value="xml">XML</option>
+                      </select>
+
+                      <label htmlFor={`code-${block.id}`}>
+                        Code editor
+                      </label>
+
+                      <textarea
+                        id={`code-${block.id}`}
+                        value={block.text}
+                        onChange={(event) =>
+                          handleBlockChange(
+                            block.id,
+                            event.target.value,
+                          )
+                        }
+                        rows={8}
+                        spellCheck={false}
+                        placeholder="Write your code here..."
+                        style={{
+                          width: '100%',
+                          fontFamily: 'monospace',
+                          whiteSpace: 'pre',
+                        }}
+                      />
+
+                      <p>Syntax highlighted preview:</p>
+
+                      <pre>
+                        <code
+                          className={`language-${language}`}
+                          dangerouslySetInnerHTML={{
+                            __html: getHighlightedCode(
+                              block.text,
+                              language,
+                            ),
+                          }}
+                        />
+                      </pre>
+                    </div>
+                  )}
+
+                  {block.type === 'bullet_list' && (
+                    <div>
+                      <h4>Bullet List</h4>
+
+                      {listItems.map((item, itemIndex) => (
+                        <div key={item.id}>
+                          <label htmlFor={`item-${item.id}`}>
+                            List item {itemIndex + 1}
+                          </label>
+
+                          <input
+                            id={`item-${item.id}`}
+                            value={item.text}
+                            onChange={(event) =>
+                              handleListItemChange(
+                                block.id,
+                                item.id,
+                                event.target.value,
+                              )
+                            }
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault();
+                                handleAddListItem(block.id);
+                              }
+
+                              if (
+                                event.key === 'Backspace' &&
+                                item.text.length === 0
+                              ) {
+                                event.preventDefault();
+                                handleListItemBackspace(
+                                  block.id,
+                                  item.id,
+                                  listItems,
+                                );
+                              }
+                            }}
+                            placeholder="Enter list item..."
+                          />
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (listItems.length > 1) {
+                                handleListItemBackspace(
+                                  block.id,
+                                  item.id,
+                                  listItems,
+                                );
+                              } else {
+                                handleDeleteBlock(block.id);
+                              }
+                            }}
+                          >
+                            Remove Item
+                          </button>
+                        </div>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={() => handleAddListItem(block.id)}
+                      >
+                        Add List Item
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleMoveBlock(block.id, -1)}
+                    disabled={index === 0}
+                  >
+                    Move Up
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleMoveBlock(block.id, 1)}
+                    disabled={index === blocks.length - 1}
+                  >
+                    Move Down
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteBlock(block.id)}
+                  >
+                    Delete Block
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleAddBlockAfter(block.id)}
+                  >
+                    Add Paragraph Below
+                  </button>
+
+                  <hr />
+                </div>
+              );
+            })
           )}
 
-          <button type="button" onClick={handleSave} disabled={saving}>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={saving || isLocalDemo}
+          >
             {saving ? 'Saving...' : 'Save Document'}
           </button>
         </section>
@@ -147,3 +635,4 @@ function EditorPage() {
 }
 
 export default EditorPage;
+

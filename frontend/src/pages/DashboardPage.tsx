@@ -46,9 +46,11 @@ function DashboardPage() {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [error, setError] = useState('');
   const [createError, setCreateError] = useState('');
+  const [deleteError, setDeleteError] = useState('');
 
   useEffect(() => {
     let isMounted = true;
@@ -121,6 +123,33 @@ function DashboardPage() {
     }
   }
 
+  async function handleDeleteDocument(document: DocumentSummary) {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${document.title}"? This action cannot be undone.`
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      setDeletingId(document.docId);
+      setDeleteError('');
+
+      await documentService.deleteDocument(document.docId);
+
+      setDocuments((previousDocuments) =>
+        previousDocuments.filter(
+          (item) => item.docId !== document.docId
+        )
+      );
+    } catch (err) {
+      setDeleteError(getErrorMessage(err));
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   return (
     <main>
       <h1>SyncDoc Dashboard</h1>
@@ -156,6 +185,8 @@ function DashboardPage() {
 
         {error && <p role="alert">{error}</p>}
 
+        {deleteError && <p role="alert">{deleteError}</p>}
+
         {!loading && !error && documents.length === 0 && (
           <p>
             No documents found. Create your first document to get started.
@@ -173,6 +204,16 @@ function DashboardPage() {
                 <Link to={`/docs/${encodeURIComponent(document.docId)}`}>
                   Open document
                 </Link>
+
+                <button
+                  type="button"
+                  onClick={() => handleDeleteDocument(document)}
+                  disabled={deletingId !== null}
+                >
+                  {deletingId === document.docId
+                    ? 'Deleting...'
+                    : 'Delete'}
+                </button>
               </li>
             ))}
           </ul>

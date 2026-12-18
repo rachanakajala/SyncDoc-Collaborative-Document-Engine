@@ -89,6 +89,12 @@ const documentService = {
     return response.data;
   },
 
+  async deleteDocument(docId: string): Promise<void> {
+    await api.delete(
+      `/api/documents/${encodeURIComponent(docId)}`
+    );
+  },
+
   parseDocumentContent(content: string): ASTNode {
     const parsed: unknown = JSON.parse(content);
 
