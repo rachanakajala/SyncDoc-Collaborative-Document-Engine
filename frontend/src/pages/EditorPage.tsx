@@ -1,4 +1,4 @@
-
+﻿
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import hljs from 'highlight.js/lib/core';
@@ -51,6 +51,7 @@ import {
 function EditorPage() {
   const { docId } = useParams<{ docId: string }>();
 const [isLocalDemo, setIsLocalDemo] = useState(false);
+const [documentRevision, setDocumentRevision] = useState<number | null>(null);
 
   const {
     setActiveDocId,
@@ -67,6 +68,8 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
     message,
     setMessage,
   } = useEditor();
+
+  const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -90,6 +93,7 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
 
         if (isMounted) {
           setTitle(document.title);
+          setDocumentRevision(document.revision);
           setBlocks(getDocumentBlocks(ydoc));
         }
       } catch {
@@ -183,11 +187,23 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
     setMessage('');
   }
 
-  function handleAddParagraph() {
-    if (!docId) return;
-    addParagraph(getYDoc(docId));
-    refreshBlocks();
+function handleAddParagraph() {
+  if (!docId) return;
+
+  try {
+    const ydoc = getYDoc(docId);
+    addParagraph(ydoc);
+
+    const updatedBlocks = getDocumentBlocks(ydoc);
+    setBlocks(updatedBlocks);
+
+    setMessage('');
+    setError('');
+  } catch (error) {
+    console.error('Failed to add paragraph:', error);
+    setError('Could not add paragraph.');
   }
+}  
 
   function handleAddHeading() {
     if (!docId) return;
@@ -274,6 +290,41 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
     refreshBlocks();
   }
 
+  function handleDragStart(blockId: string) {
+    setDraggedBlockId(blockId);
+  }
+
+  function handleDragOver(event: React.DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+  }
+
+  function handleDrop(targetBlockId: string) {
+    if (!docId || !draggedBlockId || draggedBlockId === targetBlockId) {
+      setDraggedBlockId(null);
+      return;
+    }
+
+    const ydoc = getYDoc(docId);
+    const currentBlocks = getDocumentBlocks(ydoc);
+    const fromIndex = currentBlocks.findIndex(
+      (block) => block.id === draggedBlockId,
+    );
+    const toIndex = currentBlocks.findIndex(
+      (block) => block.id === targetBlockId,
+    );
+
+    if (fromIndex !== -1 && toIndex !== -1) {
+      const direction: -1 | 1 = fromIndex < toIndex ? 1 : -1;
+
+      for (let step = 0; step < Math.abs(toIndex - fromIndex); step += 1) {
+        moveBlock(ydoc, draggedBlockId, direction);
+      }
+
+      refreshBlocks();
+    }
+
+    setDraggedBlockId(null);
+  }
   function handleBlockTypeChange(blockId: string, type: string) {
     if (!docId) return;
 
@@ -300,7 +351,8 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
       setMessage('');
 
       const ast = getASTFromYDoc(getYDoc(docId));
-      await documentService.updateDocument(docId, title, ast);
+      const savedDocument = await documentService.updateDocument(docId, title, ast);
+      setDocumentRevision(savedDocument.revision);
 
       setMessage('Document saved successfully.');
     } catch (err) {
@@ -314,12 +366,87 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
     }
   }
 
+  function renderNestedBlocks(children: unknown[]) {
+    const nestedBlocks = children.filter((child): child is {
+      id: string;
+      type: string;
+      text: string;
+      children?: unknown[];
+    } => {
+      if (!child || typeof child !== 'object') return false;
+
+      const candidate = child as Record<string, unknown>;
+
+      return (
+        typeof candidate.id === 'string' &&
+        typeof candidate.type === 'string' &&
+        typeof candidate.text === 'string' &&
+        candidate.type !== 'list_item'
+      );
+    });
+
+    return nestedBlocks.map((nested, index) => (
+      <div
+        key={nested.id}
+        style={{
+          marginLeft: '24px',
+          padding: '12px',
+          borderLeft: '3px solid #888',
+        }}
+      >
+        <h4>Nested Block {index + 1}: {nested.type}</h4>
+
+        <textarea
+          value={nested.text}
+          onChange={(event) =>
+            handleBlockChange(nested.id, event.target.value)
+          }
+          rows={3}
+          style={{ width: '100%' }}
+        />
+
+        <button
+          type="button"
+          onClick={() => handleMoveBlock(nested.id, -1)}
+          disabled={index === 0}
+        >
+          Move Up
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleMoveBlock(nested.id, 1)}
+          disabled={index === nestedBlocks.length - 1}
+        >
+          Move Down
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleDeleteBlock(nested.id)}
+        >
+          Delete Block
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleAddBlockAfter(nested.id)}
+        >
+          Add Paragraph Below
+        </button>
+
+        {nested.type !== 'bullet_list' &&
+          Array.isArray(nested.children) &&
+          renderNestedBlocks(nested.children)}
+      </div>
+    ));
+  }
   return (
     <main>
       <h1>Document Editor</h1>
 {isLocalDemo && (
   <p role="status">
-    Local Demo Mode — changes are temporary and will not be saved.
+    Local Demo Mode â€” changes are temporary and will not be saved.
   </p>
 )}
       <p>Document ID: {docId}</p>
@@ -331,6 +458,7 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
       {!loading && (
         <section>
           <label htmlFor="document-title">Document title</label>
+          <p>Revision: {documentRevision ?? "Not available"}</p>
           <input
             id="document-title"
             value={title}
@@ -347,9 +475,15 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
               Add Heading
             </button>
 
-            <button type="button" onClick={handleAddParagraph}>
-              Add Paragraph
-            </button>
+           <button
+  type="button"
+  onClick={() => {
+    console.log('Toolbar Add Paragraph clicked');
+    handleAddParagraph();
+  }}
+>
+  Add Paragraph
+</button>
 
             <button type="button" onClick={handleAddCodeBlock}>
               Insert Code Block
@@ -368,7 +502,18 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
               const language = block.language ?? 'javascript';
 
               return (
-                <div key={block.id}>
+                <div
+                  key={block.id}
+                  draggable
+                  onDragStart={() => handleDragStart(block.id)}
+                  onDragOver={handleDragOver}
+                  onDrop={() => handleDrop(block.id)}
+                  onDragEnd={() => setDraggedBlockId(null)}
+                  style={{
+                    opacity: draggedBlockId === block.id ? 0.5 : 1,
+                    border: draggedBlockId === block.id ? '2px dashed #888' : undefined,
+                  }}
+                >
                   <h3>Block {index + 1}</h3>
 
                   {(block.type === 'paragraph' ||
@@ -585,6 +730,9 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
                     </div>
                   )}
 
+                  {block.type !== 'bullet_list' &&
+                    Array.isArray(block.children) &&
+                    renderNestedBlocks(block.children)}
                   <button
                     type="button"
                     onClick={() => handleMoveBlock(block.id, -1)}
@@ -635,4 +783,11 @@ const [isLocalDemo, setIsLocalDemo] = useState(false);
 }
 
 export default EditorPage;
+
+
+
+
+
+
+
 

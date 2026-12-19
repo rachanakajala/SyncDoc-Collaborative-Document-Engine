@@ -1,4 +1,4 @@
-
+﻿
 import * as Y from 'yjs';
 
 export interface ListItem {
@@ -28,23 +28,11 @@ export interface ASTNode {
   [key: string]: unknown;
 }
 
+type YBlock = Y.Map<unknown>;
+type YBlockArray = Y.Array<YBlock>;
+
 let activeDoc: Y.Doc | null = null;
 let activeDocId: string | null = null;
-
-function createBlockMap(block: DocumentBlock): Y.Map<unknown> {
-  const blockMap = new Y.Map<unknown>();
-
-  blockMap.set('id', block.id);
-  blockMap.set('type', block.type);
-  blockMap.set('text', block.text);
-
-  if (block.level !== undefined) blockMap.set('level', block.level);
-  if (block.language !== undefined) blockMap.set('language', block.language);
-  if (block.content !== undefined) blockMap.set('content', block.content);
-  if (block.children !== undefined) blockMap.set('children', block.children);
-
-  return blockMap;
-}
 
 function createBlockId(): string {
   return typeof crypto !== 'undefined' && crypto.randomUUID
@@ -52,25 +40,212 @@ function createBlockId(): string {
     : `block-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function createBlockMap(block: DocumentBlock): YBlock {
+  const blockMap = new Y.Map<unknown>();
+
+  blockMap.set('id', block.id);
+  blockMap.set('type', block.type);
+  blockMap.set('text', block.text);
+
+  if (block.level !== undefined) {
+    blockMap.set('level', block.level);
+  }
+
+  if (block.language !== undefined) {
+    blockMap.set('language', block.language);
+  }
+
+  if (block.content !== undefined) {
+    blockMap.set('content', block.content);
+  }
+
+  if (block.children !== undefined) {
+    const children = new Y.Array<YBlock>();
+
+    const childMaps = block.children.map((child, index) => {
+      if (!child || typeof child !== 'object') {
+        throw new Error(`Invalid child node at position ${index}.`);
+      }
+
+      const node = child as Record<string, unknown>;
+
+      return createBlockMap({
+        id: typeof node.id === 'string' ? node.id : createBlockId(),
+        type: typeof node.type === 'string' ? node.type : 'paragraph',
+        text:
+        typeof node.text === 'string'
+          ? node.text
+          : typeof node.content === 'string'
+            ? node.content
+            : typeof node.code === 'string'
+              ? node.code
+              : '',
+        ...(typeof node.level === 'number' ? { level: node.level } : {}),
+        ...(typeof node.language === 'string'
+          ? { language: node.language }
+          : {}),
+        ...(node.content !== undefined ? { content: node.content } : {}),
+        ...(Array.isArray(node.children)
+          ? { children: node.children }
+          : {}),
+      });
+    });
+
+    if (childMaps.length > 0) {
+      children.insert(0, childMaps);
+    }
+
+    blockMap.set('children', children);
+  }
+
+  return blockMap;
+}
+
+function getChildArray(block: YBlock): YBlockArray {
+  const existing = block.get('children');
+
+  if (existing instanceof Y.Array) {
+    return existing as YBlockArray;
+  }
+
+  const children = new Y.Array<YBlock>();
+
+  if (Array.isArray(existing)) {
+    const childMaps = existing.map((child, index) => {
+      if (!child || typeof child !== 'object') {
+        throw new Error(`Invalid child node at position ${index}.`);
+      }
+
+      const node = child as Record<string, unknown>;
+
+      return createBlockMap({
+        id: typeof node.id === 'string' ? node.id : createBlockId(),
+        type: typeof node.type === 'string' ? node.type : 'paragraph',
+        text: typeof node.text === 'string' ? node.text : typeof node.content === 'string' ? node.content : typeof node.code === 'string' ? node.code : '',
+        ...(typeof node.level === 'number' ? { level: node.level } : {}),
+        ...(typeof node.language === 'string'
+          ? { language: node.language }
+          : {}),
+        ...(node.content !== undefined ? { content: node.content } : {}),
+        ...(Array.isArray(node.children)
+          ? { children: node.children }
+          : {}),
+      });
+    });
+
+    if (childMaps.length > 0) {
+      children.insert(0, childMaps);
+    }
+  }
+
+  block.set('children', children);
+  return children;
+}
+
+function findBlock(doc: Y.Doc, blockId: string): YBlock | undefined {
+  function search(blocks: YBlockArray): YBlock | undefined {
+    for (const block of blocks.toArray()) {
+      if (block.get('id') === blockId) {
+        return block;
+      }
+
+      const children = block.get('children');
+
+      if (children instanceof Y.Array) {
+        const found = search(children as YBlockArray);
+        if (found) return found;
+      }
+    }
+
+    return undefined;
+  }
+
+  return search(getBlocksArray(doc));
+}
+
+function readBlock(block: YBlock): DocumentBlock {
+  const childrenValue = block.get('children');
+
+  let children: unknown[] | undefined;
+
+  if (childrenValue instanceof Y.Array) {
+    children = (childrenValue as YBlockArray)
+      .toArray()
+      .map((child) => readBlock(child));
+  } else if (Array.isArray(childrenValue)) {
+    children = childrenValue.map((child) => {
+      if (!child || typeof child !== 'object') return child;
+
+      const node = child as Record<string, unknown>;
+
+      return {
+        ...node,
+        ...(Array.isArray(node.children)
+          ? {
+              children: node.children.map((nested) => {
+                if (!nested || typeof nested !== 'object') return nested;
+                return readPlainASTNode(nested as Record<string, unknown>);
+              }),
+            }
+          : {}),
+      };
+    });
+  }
+
+  return {
+    id: String(block.get('id') ?? ''),
+    type: String(block.get('type') ?? 'paragraph'),
+    text: String(block.get('text') ?? ''),
+    ...(block.get('level') !== undefined
+      ? { level: Number(block.get('level')) }
+      : {}),
+    ...(block.get('language') !== undefined
+      ? { language: String(block.get('language')) }
+      : {}),
+    ...(block.get('content') !== undefined
+      ? { content: block.get('content') }
+      : {}),
+    ...(children !== undefined ? { children } : {}),
+  };
+}
+
+function readPlainASTNode(node: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...node,
+    ...(Array.isArray(node.children)
+      ? {
+          children: node.children.map((child) => {
+            if (!child || typeof child !== 'object') return child;
+            return readPlainASTNode(child as Record<string, unknown>);
+          }),
+        }
+      : {}),
+  };
+}
 export function getYDoc(docId: string): Y.Doc {
   if (!docId.trim()) {
     throw new Error('A valid document ID is required.');
   }
 
-  if (activeDoc && activeDocId === docId) return activeDoc;
+  if (activeDoc && activeDocId === docId) {
+    return activeDoc;
+  }
 
-  if (activeDoc) activeDoc.destroy();
+  if (activeDoc) {
+    activeDoc.destroy();
+  }
 
   activeDoc = new Y.Doc();
   activeDocId = docId;
-  activeDoc.getArray<Y.Map<unknown>>('blocks');
+
+  activeDoc.getArray<YBlock>('blocks');
   activeDoc.getMap<unknown>('metadata').set('docId', docId);
 
   return activeDoc;
 }
 
-export function getBlocksArray(doc: Y.Doc): Y.Array<Y.Map<unknown>> {
-  return doc.getArray<Y.Map<unknown>>('blocks');
+export function getBlocksArray(doc: Y.Doc): YBlockArray {
+  return doc.getArray<YBlock>('blocks');
 }
 
 export function addBlock(doc: Y.Doc, block: DocumentBlock): void {
@@ -84,6 +259,7 @@ export function addBlockAt(
 ): void {
   const blocks = getBlocksArray(doc);
   const safeIndex = Math.max(0, Math.min(index, blocks.length));
+
   blocks.insert(safeIndex, [createBlockMap(block)]);
 }
 
@@ -122,9 +298,7 @@ export function updateBlockLanguage(
   blockId: string,
   language: string
 ): void {
-  const block = getBlocksArray(doc).toArray().find(
-    (item) => item.get('id') === blockId
-  );
+  const block = findBlock(doc, blockId);
 
   if (!block || block.get('type') !== 'code_block') {
     throw new Error('Code block not found.');
@@ -134,38 +308,35 @@ export function updateBlockLanguage(
 }
 
 export function addBulletList(doc: Y.Doc): void {
-  const firstItem: ListItem = {
-    id: createBlockId(),
-    type: 'list_item',
-    text: '',
-  };
-
   addBlock(doc, {
     id: createBlockId(),
     type: 'bullet_list',
     text: '',
-    children: [firstItem],
+    children: [
+      {
+        id: createBlockId(),
+        type: 'list_item',
+        text: '',
+      },
+    ],
   });
 }
 
 export function addListItem(doc: Y.Doc, blockId: string): void {
-  const block = getBlocksArray(doc).toArray().find(
-    (item) => item.get('id') === blockId
-  );
+  const block = findBlock(doc, blockId);
 
   if (!block || block.get('type') !== 'bullet_list') {
     throw new Error('Bullet list not found.');
   }
 
-  const items = (block.get('children') as ListItem[] | undefined) ?? [];
+  const items = getChildArray(block);
 
-  block.set('children', [
-    ...items,
-    {
+  items.push([
+    createBlockMap({
       id: createBlockId(),
       type: 'list_item',
       text: '',
-    },
+    }),
   ]);
 }
 
@@ -175,51 +346,22 @@ export function updateListItem(
   itemId: string,
   text: string
 ): void {
-  const block = getBlocksArray(doc).toArray().find(
-    (item) => item.get('id') === blockId
-  );
+  const block = findBlock(doc, blockId);
 
   if (!block || block.get('type') !== 'bullet_list') {
     throw new Error('Bullet list not found.');
   }
 
-  const items = (block.get('children') as ListItem[] | undefined) ?? [];
-  const found = items.some((item) => item.id === itemId);
-
-  if (!found) throw new Error('List item not found.');
-
-  block.set(
-    'children',
-    items.map((item) =>
-      item.id === itemId ? { ...item, text } : item
-    )
-  );
-}
-
-export function deleteListItem(
-  doc: Y.Doc,
-  blockId: string,
-  itemId: string
-): void {
-  const block = getBlocksArray(doc).toArray().find(
-    (item) => item.get('id') === blockId
+  const items = getChildArray(block);
+  const item = items.toArray().find(
+    (entry) => entry.get('id') === itemId
   );
 
-  if (!block || block.get('type') !== 'bullet_list') {
-    throw new Error('Bullet list not found.');
+  if (!item) {
+    throw new Error('List item not found.');
   }
 
-  const items = (block.get('children') as ListItem[] | undefined) ?? [];
-
-  if (items.length <= 1) {
-    deleteBlock(doc, blockId);
-    return;
-  }
-
-  block.set(
-    'children',
-    items.filter((item) => item.id !== itemId)
-  );
+  item.set('text', text);
 }
 
 export function updateBlockLevel(
@@ -231,29 +373,78 @@ export function updateBlockLevel(
     throw new Error('Heading level must be 1, 2, or 3.');
   }
 
-  const block = getBlocksArray(doc).toArray().find(
-    (item) => item.get('id') === blockId
-  );
+  const block = findBlock(doc, blockId);
 
-  if (!block) throw new Error(`Block not found: ${blockId}`);
+  if (!block) {
+    throw new Error(`Block not found: ${blockId}`);
+  }
+
   if (block.get('type') !== 'heading') {
     throw new Error('Only heading blocks can have a heading level.');
   }
 
   block.set('level', level);
 }
+export function deleteListItem(
+  doc: Y.Doc,
+  blockId: string,
+  itemId: string
+): void {
+  const block = findBlock(doc, blockId);
 
+  if (!block || block.get('type') !== 'bullet_list') {
+    throw new Error('Bullet list not found.');
+  }
+
+  const items = getChildArray(block);
+  const index = items.toArray().findIndex(
+    (item) => item.get('id') === itemId
+  );
+
+  if (index === -1) {
+    throw new Error('List item not found.');
+  }
+
+  if (items.length <= 1) {
+    deleteBlock(doc, blockId);
+    return;
+  }
+
+  items.delete(index, 1);
+}
 export function addBlockAfter(
   doc: Y.Doc,
   blockId: string,
   type: 'paragraph' | 'heading' | 'code_block' | 'bullet_list'
 ): void {
-  const blocks = getBlocksArray(doc);
-  const index = blocks.toArray().findIndex(
-    (item) => item.get('id') === blockId
-  );
+  function findParentArray(
+    blocks: YBlockArray
+  ): { array: YBlockArray; index: number } | undefined {
+    const items = blocks.toArray();
 
-  if (index === -1) throw new Error(`Block not found: ${blockId}`);
+    for (let index = 0; index < items.length; index += 1) {
+      const block = items[index];
+
+      if (block.get('id') === blockId) {
+        return { array: blocks, index };
+      }
+
+      const children = block.get('children');
+
+      if (children instanceof Y.Array) {
+        const found = findParentArray(children as YBlockArray);
+        if (found) return found;
+      }
+    }
+
+    return undefined;
+  }
+
+  const location = findParentArray(getBlocksArray(doc));
+
+  if (!location) {
+    throw new Error(`Block not found: ${blockId}`);
+  }
 
   const newBlock: DocumentBlock = {
     id: createBlockId(),
@@ -264,28 +455,29 @@ export function addBlockAfter(
     ...(type === 'code_block' ? { children: [] } : {}),
     ...(type === 'bullet_list'
       ? {
-          children: [{
-            id: createBlockId(),
-            type: 'list_item',
-            text: '',
-          }],
+          children: [
+            {
+              id: createBlockId(),
+              type: 'list_item',
+              text: '',
+            },
+          ],
         }
       : {}),
   };
 
-  addBlockAt(doc, index + 1, newBlock);
+  location.array.insert(location.index + 1, [createBlockMap(newBlock)]);
 }
-
 export function updateBlockText(
   doc: Y.Doc,
   blockId: string,
   text: string
 ): void {
-  const block = getBlocksArray(doc).toArray().find(
-    (item) => item.get('id') === blockId
-  );
+  const block = findBlock(doc, blockId);
 
-  if (!block) throw new Error(`Block not found: ${blockId}`);
+  if (!block) {
+    throw new Error(`Block not found: ${blockId}`);
+  }
 
   block.set('text', text);
 }
@@ -296,11 +488,11 @@ export function updateBlockType(
   type: string,
   level?: number
 ): void {
-  const block = getBlocksArray(doc).toArray().find(
-    (item) => item.get('id') === blockId
-  );
+  const block = findBlock(doc, blockId);
 
-  if (!block) throw new Error(`Block not found: ${blockId}`);
+  if (!block) {
+    throw new Error(`Block not found: ${blockId}`);
+  }
 
   block.set('type', type);
 
@@ -310,22 +502,44 @@ export function updateBlockType(
     block.delete('level');
   }
 
-  if (type !== 'code_block') block.delete('language');
+  if (type !== 'code_block') {
+    block.delete('language');
+  }
 
-  if (type !== 'bullet_list' && type !== 'code_block') {
+  if (type === 'bullet_list' || type === 'code_block') {
+    getChildArray(block);
+  } else {
     block.delete('children');
   }
 }
 
 export function deleteBlock(doc: Y.Doc, blockId: string): void {
-  const blocks = getBlocksArray(doc);
-  const index = blocks.toArray().findIndex(
-    (item) => item.get('id') === blockId
-  );
+  function removeFrom(blocks: YBlockArray): boolean {
+    const items = blocks.toArray();
 
-  if (index === -1) throw new Error(`Block not found: ${blockId}`);
+    for (let index = 0; index < items.length; index += 1) {
+      const block = items[index];
 
-  blocks.delete(index, 1);
+      if (block.get('id') === blockId) {
+        blocks.delete(index, 1);
+        return true;
+      }
+
+      const children = block.get('children');
+
+      if (children instanceof Y.Array) {
+        if (removeFrom(children as YBlockArray)) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  if (!removeFrom(getBlocksArray(doc))) {
+    throw new Error(`Block not found: ${blockId}`);
+  }
 }
 
 export function moveBlock(
@@ -333,33 +547,52 @@ export function moveBlock(
   blockId: string,
   direction: -1 | 1
 ): void {
-  const blocks = getBlocksArray(doc);
-  const currentBlocks = getDocumentBlocks(doc);
+  const rootBlocks = getBlocksArray(doc);
 
-  const currentIndex = currentBlocks.findIndex(
-    (block) => block.id === blockId
-  );
+  function findParentArray(
+    blocks: YBlockArray
+  ): { array: YBlockArray; index: number; block: YBlock } | undefined {
+    const items = blocks.toArray();
 
-  if (currentIndex === -1) return;
+    for (let index = 0; index < items.length; index += 1) {
+      const block = items[index];
 
-  const newIndex = currentIndex + direction;
+      if (block.get('id') === blockId) {
+        return { array: blocks, index, block };
+      }
 
-  if (newIndex < 0 || newIndex >= currentBlocks.length) return;
+      const children = block.get('children');
 
-  const updatedBlocks = [...currentBlocks];
+      if (children instanceof Y.Array) {
+        const found = findParentArray(children as YBlockArray);
+        if (found) return found;
+      }
+    }
 
-  const [movedBlock] = updatedBlocks.splice(currentIndex, 1);
-  updatedBlocks.splice(newIndex, 0, movedBlock);
+    return undefined;
+  }
+
+  const location = findParentArray(rootBlocks);
+
+  if (!location) return;
+
+  const { array, index, block } = location;
+  const newIndex = index + direction;
+
+  if (newIndex < 0 || newIndex >= array.length) return;
+
+  // Clone the block so its nested Yjs data is preserved.
+  const movedBlock = createBlockMap(readBlock(block));
 
   doc.transact(() => {
-    blocks.delete(0, blocks.length);
-    blocks.push(updatedBlocks.map(createBlockMap));
+    array.delete(index, 1);
+    array.insert(newIndex, [movedBlock]);
   });
 }
-
 export function hydrateYDocFromAST(
   doc: Y.Doc,
-  astRoot: ASTNode
+  astRoot: ASTNode,
+  force = false
 ): void {
   if (
     !astRoot ||
@@ -370,61 +603,61 @@ export function hydrateYDocFromAST(
   }
 
   const blocks = getBlocksArray(doc);
+  const metadata = doc.getMap<unknown>('metadata');
+
+  // Prevent repeated hydration, including empty documents.
+  if (metadata.get('initialized') === true && !force) {
+    return;
+  }
+
+  const newBlocks = astRoot.children.map((node, index) => {
+    if (!node || typeof node.type !== 'string') {
+      throw new Error(`Invalid AST block at position ${index}.`);
+    }
+
+    return createBlockMap({
+      id: node.id || `block-${index}`,
+      type: node.type,
+      text:
+        typeof node.text === 'string'
+          ? node.text
+          : typeof node.content === 'string'
+            ? node.content
+            : typeof node.code === 'string'
+              ? node.code
+              : '',
+      ...(node.level !== undefined ? { level: node.level } : {}),
+      ...(node.language !== undefined
+        ? { language: node.language }
+        : {}),
+      ...(node.content !== undefined ? { content: node.content } : {}),
+      ...(Array.isArray(node.children)
+        ? { children: node.children }
+        : {}),
+    });
+  });
 
   doc.transact(() => {
-    if (blocks.length > 0) blocks.delete(0, blocks.length);
+    if (blocks.length > 0) {
+      blocks.delete(0, blocks.length);
+    }
 
-    astRoot.children!.forEach((node, index) => {
-      if (!node || typeof node.type !== 'string') {
-        throw new Error(`Invalid AST block at position ${index}.`);
-      }
+    if (newBlocks.length > 0) {
+      blocks.push(newBlocks);
+    }
 
-      const blockMap = createBlockMap({
-        id: node.id || `block-${index}`,
-        type: node.type,
-        text:
-          typeof node.text === 'string'
-            ? node.text
-            : typeof node.content === 'string'
-              ? node.content
-              : '',
-        ...(node.level !== undefined ? { level: node.level } : {}),
-        ...(node.language !== undefined
-          ? { language: node.language }
-          : {}),
-        ...(node.content !== undefined ? { content: node.content } : {}),
-        ...(Array.isArray(node.children)
-          ? { children: node.children }
-          : {}),
-      });
-
-      blocks.push([blockMap]);
-    });
+    metadata.set('initialized', true);
   });
 }
 
 export function getDocumentBlocks(doc: Y.Doc): DocumentBlock[] {
-  return getBlocksArray(doc).toArray().map((block) => ({
-    id: String(block.get('id') ?? ''),
-    type: String(block.get('type') ?? 'paragraph'),
-    text: String(block.get('text') ?? ''),
-    ...(block.get('level') !== undefined
-      ? { level: Number(block.get('level')) }
-      : {}),
-    ...(block.get('language') !== undefined
-      ? { language: String(block.get('language')) }
-      : {}),
-    ...(block.get('content') !== undefined
-      ? { content: block.get('content') }
-      : {}),
-    ...(block.get('children') !== undefined
-      ? { children: block.get('children') as unknown[] }
-      : {}),
-  }));
+  return getBlocksArray(doc)
+    .toArray()
+    .map((block) => readBlock(block));
 }
 
-export function getASTFromYDoc(doc: Y.Doc): ASTNode {
-  const children: ASTNode[] = getDocumentBlocks(doc).map((block) => ({
+function documentBlockToAST(block: DocumentBlock): ASTNode {
+  return {
     id: block.id,
     type: block.type,
     ...(block.type === 'bullet_list' || block.type === 'code_block'
@@ -434,18 +667,23 @@ export function getASTFromYDoc(doc: Y.Doc): ASTNode {
     ...(block.language !== undefined ? { language: block.language } : {}),
     ...(block.content !== undefined ? { content: block.content } : {}),
     ...(block.children !== undefined
-      ? { children: block.children as ASTNode[] }
+      ? {
+          children: (block.children as DocumentBlock[]).map(
+            documentBlockToAST
+          ),
+        }
       : {}),
     ...(block.type === 'code_block' ? { code: block.text } : {}),
-  }));
-
-  return {
-    id: 'root',
-    type: 'doc',
-    children,
   };
 }
 
+export function getASTFromYDoc(doc: Y.Doc): ASTNode {
+  return {
+    id: 'root',
+    type: 'doc',
+    children: getDocumentBlocks(doc).map(documentBlockToAST),
+  };
+}
 export function destroyYDoc(): void {
   if (activeDoc) {
     activeDoc.destroy();
@@ -453,3 +691,18 @@ export function destroyYDoc(): void {
     activeDocId = null;
   }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
