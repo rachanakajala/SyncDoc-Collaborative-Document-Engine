@@ -1,4 +1,4 @@
-﻿
+
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import hljs from 'highlight.js/lib/core';
@@ -88,8 +88,7 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
         setMessage('');
 
         const ydoc = getYDoc(docId);
-        const document =
-          await documentService.loadDocumentIntoYDoc(docId, ydoc);
+        const document = await documentService.loadDocumentIntoYDoc(docId, ydoc);
 
         if (isMounted) {
           setTitle(document.title);
@@ -203,7 +202,7 @@ function handleAddParagraph() {
     console.error('Failed to add paragraph:', error);
     setError('Could not add paragraph.');
   }
-}  
+}
 
   function handleAddHeading() {
     if (!docId) return;
@@ -366,88 +365,150 @@ function handleAddParagraph() {
     }
   }
 
-  function renderNestedBlocks(children: unknown[]) {
-    const nestedBlocks = children.filter((child): child is {
-      id: string;
-      type: string;
-      text: string;
-      children?: unknown[];
-    } => {
-      if (!child || typeof child !== 'object') return false;
+   function renderNestedBlocks(children: unknown[]) {
+    const nestedBlocks = (Array.isArray(children) ? children : [])
+      .filter((child) => child && typeof child === 'object')
+      .map((child) => {
+        const candidate = child as Record<string, unknown>;
 
-      const candidate = child as Record<string, unknown>;
+        return {
+          id:
+            typeof candidate.id === 'string'
+              ? candidate.id
+              : `nested-${Math.random().toString(36).slice(2)}`,
+          type:
+            typeof candidate.type === 'string'
+              ? candidate.type
+              : 'paragraph',
+          text:
+            typeof candidate.text === 'string'
+              ? candidate.text
+              : typeof candidate.content === 'string'
+                ? candidate.content
+                : typeof candidate.code === 'string'
+                  ? candidate.code
+                  : '',
+          language:
+            typeof candidate.language === 'string'
+              ? candidate.language
+              : 'javascript',
+          level:
+            typeof candidate.level === 'number'
+              ? candidate.level
+              : 1,
+          children: Array.isArray(candidate.children)
+            ? candidate.children
+            : [],
+        };
+      });
 
-      return (
-        typeof candidate.id === 'string' &&
-        typeof candidate.type === 'string' &&
-        typeof candidate.text === 'string' &&
-        candidate.type !== 'list_item'
-      );
-    });
+    return nestedBlocks.map((nested, index) => {
+      const isList =
+        nested.type === 'list' || nested.type === 'bullet_list';
 
-    return nestedBlocks.map((nested, index) => (
-      <div
-        key={nested.id}
-        style={{
-          marginLeft: '24px',
-          padding: '12px',
-          borderLeft: '3px solid #888',
-        }}
-      >
-        <h4>Nested Block {index + 1}: {nested.type}</h4>
-
+      const content = (
         <textarea
           value={nested.text}
           onChange={(event) =>
             handleBlockChange(nested.id, event.target.value)
           }
-          rows={3}
-          style={{ width: '100%' }}
+          rows={nested.type === 'code_block' ? 5 : 2}
+          aria-label={`${nested.type} content`}
+          style={{
+            width: '100%',
+            fontFamily:
+              nested.type === 'code_block' ? 'monospace' : 'inherit',
+          }}
         />
+      );
 
-        <button
-          type="button"
-          onClick={() => handleMoveBlock(nested.id, -1)}
-          disabled={index === 0}
+      return (
+        <div
+          key={nested.id}
+          style={{
+            marginLeft: '24px',
+            marginTop: '12px',
+            padding: '12px',
+            borderLeft: '3px solid #888',
+          }}
         >
-          Move Up
-        </button>
+          {isList ? (
+            <>
+              <h4>List</h4>
+              <ul>
+                {renderNestedBlocks(nested.children)}
+              </ul>
+            </>
+          ) : nested.type === 'list_item' ? (
+            <li>
+              {content}
+              {renderNestedBlocks(nested.children)}
+            </li>
+          ) : nested.type === 'heading' ? (
+            <>
+              <h3>Heading</h3>
+              {content}
+            </>
+          ) : nested.type === 'code_block' ? (
+            <>
+              <h4>Code Block ({nested.language})</h4>
+              {content}
+            </>
+          ) : nested.type === 'quote' ? (
+            <blockquote>
+              {content}
+              {renderNestedBlocks(nested.children)}
+            </blockquote>
+          ) : (
+            <>
+              <h4>{nested.type}</h4>
+              {content}
+              {renderNestedBlocks(nested.children)}
+            </>
+          )}
 
-        <button
-          type="button"
-          onClick={() => handleMoveBlock(nested.id, 1)}
-          disabled={index === nestedBlocks.length - 1}
-        >
-          Move Down
-        </button>
+          {!isList && (
+            <div>
+              <button
+                type="button"
+                onClick={() => handleMoveBlock(nested.id, -1)}
+                disabled={index === 0}
+              >
+                Move Up
+              </button>
 
-        <button
-          type="button"
-          onClick={() => handleDeleteBlock(nested.id)}
-        >
-          Delete Block
-        </button>
+              <button
+                type="button"
+                onClick={() => handleMoveBlock(nested.id, 1)}
+                disabled={index === nestedBlocks.length - 1}
+              >
+                Move Down
+              </button>
 
-        <button
-          type="button"
-          onClick={() => handleAddBlockAfter(nested.id)}
-        >
-          Add Paragraph Below
-        </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteBlock(nested.id)}
+              >
+                Delete Block
+              </button>
 
-        {nested.type !== 'bullet_list' &&
-          Array.isArray(nested.children) &&
-          renderNestedBlocks(nested.children)}
-      </div>
-    ));
+              <button
+                type="button"
+                onClick={() => handleAddBlockAfter(nested.id)}
+              >
+                Add Paragraph Below
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    });
   }
   return (
     <main>
       <h1>Document Editor</h1>
 {isLocalDemo && (
-  <p role="status">
-    Local Demo Mode â€” changes are temporary and will not be saved.
-  </p>
+  <p role="status">Local Demo Mode - changes are temporary and will not be saved.</p>
 )}
       <p>Document ID: {docId}</p>
 
@@ -783,9 +844,6 @@ function handleAddParagraph() {
 }
 
 export default EditorPage;
-
-
-
 
 
 
