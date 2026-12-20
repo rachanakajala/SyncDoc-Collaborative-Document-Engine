@@ -1,4 +1,4 @@
-
+﻿
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import hljs from 'highlight.js/lib/core';
@@ -355,11 +355,19 @@ function handleAddParagraph() {
 
       setMessage('Document saved successfully.');
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to save the document.',
-      );
+      const status = (err as { response?: { status?: number } })?.response?.status;
+
+      if (status === 409) {
+        setError(
+          'This document has changed since you opened it. Your local edits are preserved. Please refresh and retry.',
+        );
+      } else {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to save the document.',
+        );
+      }
     } finally {
       setSaving(false);
     }
@@ -844,6 +852,7 @@ function handleAddParagraph() {
 }
 
 export default EditorPage;
+
 
 
 
