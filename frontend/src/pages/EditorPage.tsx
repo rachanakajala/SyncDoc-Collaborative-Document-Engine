@@ -1,5 +1,7 @@
 ﻿
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import MemoizedEditorBlock from '../components/MemoizedEditorBlock';
+import { connectDocumentSync, type SyncStatus, type PresenceMetadata } from '../sync/webSocketSync';
 import { useParams } from 'react-router-dom';
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
@@ -70,6 +72,10 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
   } = useEditor();
 
   const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null);
+  const draggedBlockIdRef = useRef(draggedBlockId);
+  draggedBlockIdRef.current = draggedBlockId;
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
+  const [presence, setPresence] = useState<PresenceMetadata | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -170,21 +176,35 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
     setMessage,
   ]);
 
-  function refreshBlocks() {
+  useEffect(() => {
+    if (!docId || loading || isLocalDemo || documentRevision === null) {
+      setSyncStatus('disconnected');
+      return;
+    }
+
+    const ydoc = getYDoc(docId);
+
+    return connectDocumentSync(docId, ydoc, documentRevision, {
+      onStatusChange: setSyncStatus,
+      onPresence: setPresence,
+      onError: setError,
+    });
+  }, [docId, loading, isLocalDemo]);
+  const refreshBlocks = useCallback(() => {
     if (!docId) return;
 
     setBlocks(getDocumentBlocks(getYDoc(docId)));
     setMessage('');
     setError('');
-  }
+  }, [docId]);
 
-  function handleBlockChange(blockId: string, text: string) {
+  const handleBlockChange = useCallback((blockId: string, text: string) => {
     if (!docId) return;
 
     updateBlockText(getYDoc(docId), blockId, text);
     setBlocks(getDocumentBlocks(getYDoc(docId)));
     setMessage('');
-  }
+  }, [docId]);
 
 function handleAddParagraph() {
   if (!docId) return;
@@ -204,67 +224,57 @@ function handleAddParagraph() {
   }
 }
 
-  function handleAddHeading() {
+  const handleAddHeading = useCallback(() => {
     if (!docId) return;
     addHeading(getYDoc(docId), 2);
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleAddCodeBlock() {
+  const handleAddCodeBlock = useCallback(() => {
     if (!docId) return;
     addCodeBlock(getYDoc(docId), 'javascript');
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleAddBulletList() {
+  const handleAddBulletList = useCallback(() => {
     if (!docId) return;
     addBulletList(getYDoc(docId));
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleAddBlockAfter(blockId: string) {
+  const handleAddBlockAfter = useCallback((blockId: string) => {
     if (!docId) return;
     addBlockAfter(getYDoc(docId), blockId, 'paragraph');
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleHeadingLevelChange(blockId: string, level: number) {
+  const handleHeadingLevelChange = useCallback((blockId: string, level: number) => {
     if (!docId) return;
     updateBlockLevel(getYDoc(docId), blockId, level);
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleLanguageChange(blockId: string, language: string) {
+  const handleLanguageChange = useCallback((blockId: string, language: string) => {
     if (!docId) return;
     updateBlockLanguage(getYDoc(docId), blockId, language);
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleAddListItem(blockId: string) {
+  const handleAddListItem = useCallback((blockId: string) => {
     if (!docId) return;
     addListItem(getYDoc(docId), blockId);
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleListItemChange(
-    blockId: string,
-    itemId: string,
-    text: string,
-  ) {
+  const handleListItemChange = useCallback((blockId: string, itemId: string, text: string) => {
     if (!docId) return;
-
     updateListItem(getYDoc(docId), blockId, itemId, text);
     setBlocks(getDocumentBlocks(getYDoc(docId)));
     setMessage('');
-  }
+  }, [docId]);
 
-  function handleListItemBackspace(
-    blockId: string,
-    itemId: string,
-    items: ListItem[],
-  ) {
+  const handleListItemBackspace = useCallback((blockId: string, itemId: string, items: ListItem[]) => {
     if (!docId) return;
-
     const ydoc = getYDoc(docId);
 
     if (items.length > 1) {
@@ -275,30 +285,32 @@ function handleAddParagraph() {
     }
 
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleDeleteBlock(blockId: string) {
+  const handleDeleteBlock = useCallback((blockId: string) => {
     if (!docId) return;
     deleteBlock(getYDoc(docId), blockId);
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleMoveBlock(blockId: string, direction: -1 | 1) {
+  const handleMoveBlock = useCallback((blockId: string, direction: -1 | 1) => {
     if (!docId) return;
     moveBlock(getYDoc(docId), blockId, direction);
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function handleDragStart(blockId: string) {
+  const handleDragStart = useCallback((blockId: string) => {
     setDraggedBlockId(blockId);
-  }
+  }, []);
 
-  function handleDragOver(event: React.DragEvent<HTMLDivElement>) {
+  const handleDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
     event.preventDefault();
-  }
+  }, []);
 
-  function handleDrop(targetBlockId: string) {
-    if (!docId || !draggedBlockId || draggedBlockId === targetBlockId) {
+  const handleDrop = useCallback((targetBlockId: string) => {
+    const currentDraggedBlockId = draggedBlockIdRef.current;
+
+    if (!docId || !currentDraggedBlockId || currentDraggedBlockId === targetBlockId) {
       setDraggedBlockId(null);
       return;
     }
@@ -306,7 +318,7 @@ function handleAddParagraph() {
     const ydoc = getYDoc(docId);
     const currentBlocks = getDocumentBlocks(ydoc);
     const fromIndex = currentBlocks.findIndex(
-      (block) => block.id === draggedBlockId,
+      (block) => block.id === currentDraggedBlockId,
     );
     const toIndex = currentBlocks.findIndex(
       (block) => block.id === targetBlockId,
@@ -316,22 +328,21 @@ function handleAddParagraph() {
       const direction: -1 | 1 = fromIndex < toIndex ? 1 : -1;
 
       for (let step = 0; step < Math.abs(toIndex - fromIndex); step += 1) {
-        moveBlock(ydoc, draggedBlockId, direction);
+        moveBlock(ydoc, currentDraggedBlockId, direction);
       }
 
       refreshBlocks();
     }
 
     setDraggedBlockId(null);
-  }
-  function handleBlockTypeChange(blockId: string, type: string) {
+  }, [docId, refreshBlocks]);
+  const handleBlockTypeChange = useCallback((blockId: string, type: string) => {
     if (!docId) return;
-
     updateBlockType(getYDoc(docId), blockId, type, 2);
     refreshBlocks();
-  }
+  }, [docId, refreshBlocks]);
 
-  function getHighlightedCode(code: string, language: string) {
+  const getHighlightedCode = useCallback((code: string, language: string) => {
     if (!code) return '';
 
     if (hljs.getLanguage(language)) {
@@ -339,7 +350,7 @@ function handleAddParagraph() {
     }
 
     return hljs.highlightAuto(code).value;
-  }
+  }, []);
 
   async function handleSave() {
     if (!docId) return;
@@ -515,6 +526,8 @@ function handleAddParagraph() {
   return (
     <main>
       <h1>Document Editor</h1>
+      <p role="status">Synchronization: {isLocalDemo ? 'Local only' : syncStatus}</p>
+      {presence && <p role="status">Latest collaborator: {presence.userName || presence.userId || 'Connected user'}</p>}
 {isLocalDemo && (
   <p role="status">Local Demo Mode - changes are temporary and will not be saved.</p>
 )}
@@ -571,6 +584,13 @@ function handleAddParagraph() {
               const language = block.language ?? 'javascript';
 
               return (
+                <MemoizedEditorBlock
+                  key={block.id}
+                  block={block}
+                  index={index}
+                  isDragged={draggedBlockId === block.id}
+                  docId={docId}
+                >
                 <div
                   key={block.id}
                   draggable
@@ -834,6 +854,7 @@ function handleAddParagraph() {
 
                   <hr />
                 </div>
+                </MemoizedEditorBlock>
               );
             })
           )}
@@ -852,9 +873,4 @@ function handleAddParagraph() {
 }
 
 export default EditorPage;
-
-
-
-
-
 

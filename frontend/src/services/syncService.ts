@@ -1,12 +1,10 @@
-
-export interface SyncSession {
+﻿export interface SyncSession {
   token: string | null;
-  docId: string | null;
+  docId: string;
   revision: number | null;
 }
 
 const syncService = {
-  // Prepare authentication and document details for WebSocket sync.
   getSyncSession(docId: string, revision: number): SyncSession {
     return {
       token: localStorage.getItem('token'),
@@ -15,12 +13,13 @@ const syncService = {
     };
   },
 
-  // Prepare the future WebSocket connection URL.
-  getWebSocketUrl(): string {
+  getWebSocketUrl(docId: string): string {
     const apiUrl =
       import.meta.env.VITE_API_URL || 'http://localhost:8080';
 
-    return apiUrl.replace(/^http/, 'ws') + '/ws/sync';
+    const wsBase = apiUrl.replace(/^http/, 'ws');
+
+    return `${wsBase}/ws/sync/${encodeURIComponent(docId)}`;
   },
 };
 

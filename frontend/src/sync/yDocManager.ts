@@ -706,3 +706,27 @@ export function destroyYDoc(): void {
 
 
 
+export const REMOTE_UPDATE_ORIGIN = 'syncdoc-remote';
+
+export function subscribeToYDocUpdates(
+  doc: Y.Doc,
+  handler: (update: Uint8Array, origin: unknown) => void,
+): () => void {
+  const listener = (update: Uint8Array, origin: unknown) => {
+    handler(update, origin);
+  };
+
+  doc.on('update', listener);
+  return () => doc.off('update', listener);
+}
+
+export function applyRemoteYDocUpdate(
+  doc: Y.Doc,
+  update: Uint8Array,
+): void {
+  Y.applyUpdate(doc, update, REMOTE_UPDATE_ORIGIN);
+}
+
+export function encodeYDocState(doc: Y.Doc): Uint8Array {
+  return Y.encodeStateAsUpdate(doc);
+}
