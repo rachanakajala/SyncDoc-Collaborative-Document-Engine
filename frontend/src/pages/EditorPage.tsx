@@ -1,5 +1,5 @@
 ﻿
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import MemoizedEditorBlock from '../components/MemoizedEditorBlock';
 import { connectDocumentSync, type SyncStatus, type PresenceMetadata } from '../sync/webSocketSync';
 import { useParams } from 'react-router-dom';
@@ -76,6 +76,7 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
   draggedBlockIdRef.current = draggedBlockId;
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
   const [presence, setPresence] = useState<PresenceMetadata | null>(null);
+  const pendingEditorSelectionRef = useRef<{ id: string; start: number; end: number; direction: 'forward' | 'backward' | 'none' } | null>(null);
 
   useEffect(() => {
     let isMounted = true;
@@ -190,6 +191,54 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
       onError: setError,
     });
   }, [docId, loading, isLocalDemo]);
+  useEffect(() => {
+    if (!docId || loading || isLocalDemo) return;
+
+    const ydoc = getYDoc(docId);
+
+    const handleRemoteUpdate = (_update: Uint8Array, origin: unknown) => {
+      if (origin !== 'ws-remote') return;
+
+      const activeElement = document.activeElement;
+
+      if (activeElement instanceof HTMLTextAreaElement && activeElement.id) {
+        pendingEditorSelectionRef.current = {
+          id: activeElement.id,
+          start: activeElement.selectionStart,
+          end: activeElement.selectionEnd,
+          direction: activeElement.selectionDirection,
+        };
+      }
+
+      setBlocks(getDocumentBlocks(ydoc));
+    };
+
+    ydoc.on('update', handleRemoteUpdate);
+
+    return () => {
+      ydoc.off('update', handleRemoteUpdate);
+    };
+  }, [docId, loading, isLocalDemo, setBlocks]);
+
+  useLayoutEffect(() => {
+    const selection = pendingEditorSelectionRef.current;
+    if (!selection) return;
+
+    const editor = document.getElementById(selection.id);
+
+    if (editor instanceof HTMLTextAreaElement) {
+      editor.focus();
+      const length = editor.value.length;
+      editor.setSelectionRange(
+        Math.min(selection.start, length),
+        Math.min(selection.end, length),
+        selection.direction,
+      );
+    }
+
+    pendingEditorSelectionRef.current = null;
+  }, [blocks]);
+
   const refreshBlocks = useCallback(() => {
     if (!docId) return;
 
@@ -427,6 +476,7 @@ function handleAddParagraph() {
 
       const content = (
         <textarea
+          id={`block-${nested.id}`}
           value={nested.text}
           onChange={(event) =>
             handleBlockChange(nested.id, event.target.value)

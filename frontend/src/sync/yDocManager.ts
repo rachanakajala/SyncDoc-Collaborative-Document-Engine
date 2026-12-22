@@ -1,4 +1,4 @@
-﻿
+
 import * as Y from 'yjs';
 
 export interface ListItem {
@@ -706,7 +706,7 @@ export function destroyYDoc(): void {
 
 
 
-export const REMOTE_UPDATE_ORIGIN = 'syncdoc-remote';
+export const REMOTE_UPDATE_ORIGIN = 'ws-remote';
 
 export function subscribeToYDocUpdates(
   doc: Y.Doc,

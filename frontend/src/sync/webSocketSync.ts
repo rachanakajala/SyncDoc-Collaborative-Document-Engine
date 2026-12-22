@@ -43,13 +43,17 @@ export function connectDocumentSync(
   callbacks: SyncCallbacks = {},
 ): () => void {
   const session = syncService.getSyncSession(docId, revision);
-  const socket = new WebSocket(syncService.getWebSocketUrl(docId));
-  socket.binaryType = 'arraybuffer';
 
-  let closed = false;
+  const MAX_RETRIES = 5;
+  let socket: WebSocket | null = null;
+  let retryCount = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let manuallyClosed = false;
 
   const setStatus = (status: SyncStatus) => {
-    callbacks.onStatusChange?.(status);
+    if (!manuallyClosed) {
+      callbacks.onStatusChange?.(status);
+    }
   };
 
   setStatus('connecting');
@@ -59,75 +63,130 @@ export function connectDocumentSync(
     (update, origin) => {
       if (
         origin !== REMOTE_UPDATE_ORIGIN &&
-        socket.readyState === WebSocket.OPEN
+        socket?.readyState === WebSocket.OPEN
       ) {
         socket.send(toArrayBuffer(update));
       }
     },
   );
 
-  socket.onopen = () => {
-    if (closed) return;
+  function createSocket() {
+    if (manuallyClosed) return;
 
-    socket.send(JSON.stringify({
-      type: 'auth',
-      docId: session.docId,
-      token: session.token,
-      revision: session.revision,
-    }));
+    const currentSocket = new WebSocket(
+      syncService.getWebSocketUrl(docId),
+    );
 
-    socket.send(toArrayBuffer(encodeYDocState(doc)));
-  };
+    socket = currentSocket;
+    currentSocket.binaryType = 'arraybuffer';
 
-  socket.onmessage = async (event: MessageEvent) => {
-    if (closed) return;
+    currentSocket.onopen = () => {
+      if (manuallyClosed || socket !== currentSocket) return;
 
-    try {
-      if (event.data instanceof ArrayBuffer) {
-        applyRemoteYDocUpdate(doc, new Uint8Array(event.data));
-        return;
-      }
+      currentSocket.send(JSON.stringify({
+        type: 'auth',
+        docId: session.docId,
+        token: session.token,
+        revision: session.revision,
+      }));
 
-      if (event.data instanceof Blob) {
-        const buffer = await event.data.arrayBuffer();
-        if (!closed) {
-          applyRemoteYDocUpdate(doc, new Uint8Array(buffer));
+      currentSocket.send(toArrayBuffer(encodeYDocState(doc)));
+    };
+
+    currentSocket.onmessage = async (event: MessageEvent) => {
+      if (manuallyClosed || socket !== currentSocket) return;
+
+      try {
+        if (event.data instanceof ArrayBuffer) {
+          applyRemoteYDocUpdate(doc, new Uint8Array(event.data));
+          return;
         }
-        return;
-      }
 
-      if (typeof event.data === 'string') {
-        const message = JSON.parse(event.data);
+        if (event.data instanceof Blob) {
+          const buffer = await event.data.arrayBuffer();
 
-        if (message.type === 'sync-ready') {
-          setStatus('synced');
-        } else if (message.type === 'presence') {
-          callbacks.onPresence?.(message.presence);
-        } else if (message.type === 'error') {
-          callbacks.onError?.(message.message || 'Synchronization error');
+          if (!manuallyClosed && socket === currentSocket) {
+            applyRemoteYDocUpdate(doc, new Uint8Array(buffer));
+          }
+          return;
         }
+
+        if (typeof event.data === 'string') {
+          const message = JSON.parse(event.data);
+
+          if (message.type === 'sync-ready') {
+            retryCount = 0;
+            setStatus('synced');
+          } else if (message.type === 'presence') {
+            callbacks.onPresence?.(message.presence);
+          } else if (message.type === 'error') {
+            callbacks.onError?.(
+              message.message || 'Synchronization error',
+            );
+          }
+        }
+      } catch {
+        callbacks.onError?.(
+          'Unable to process a synchronization message.',
+        );
       }
-    } catch {
-      callbacks.onError?.('Unable to process a synchronization message.');
-    }
-  };
+    };
 
-  socket.onerror = () => {
-    if (!closed) {
-      setStatus('error');
-      callbacks.onError?.('WebSocket connection failed.');
-    }
-  };
+    currentSocket.onerror = () => {
+      if (
+        !manuallyClosed &&
+        currentSocket.readyState !== WebSocket.CLOSING &&
+        currentSocket.readyState !== WebSocket.CLOSED
+      ) {
+        currentSocket.close();
+      }
+    };
 
-  socket.onclose = () => {
-    if (!closed) setStatus('disconnected');
-  };
+    currentSocket.onclose = () => {
+      if (manuallyClosed || socket !== currentSocket) return;
+
+      if (retryCount < MAX_RETRIES) {
+        setStatus('reconnecting');
+
+        const delay = Math.min(
+          1000 * 2 ** retryCount,
+          10000,
+        );
+
+        retryCount += 1;
+
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          createSocket();
+        }, delay);
+      } else {
+        setStatus('error');
+        callbacks.onError?.(
+          'Unable to reconnect after 5 attempts. Please refresh the document.',
+        );
+      }
+    };
+  }
+
+  createSocket();
 
   return () => {
-    closed = true;
+    manuallyClosed = true;
+
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+
     unsubscribe();
-    socket.close();
-    setStatus('disconnected');
+
+    if (
+      socket &&
+      socket.readyState !== WebSocket.CLOSED
+    ) {
+      socket.close();
+    }
+
+    callbacks.onStatusChange?.('disconnected');
   };
 }
-
