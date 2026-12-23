@@ -1,4 +1,4 @@
-﻿import {
+import {
   REMOTE_UPDATE_ORIGIN,
   subscribeToYDocUpdates,
   applyRemoteYDocUpdate,
@@ -17,6 +17,9 @@ export type SyncStatus =
 export interface PresenceMetadata {
   userId?: string;
   userName?: string;
+  fullName?: string;
+  email?: string;
+  sessionId?: string;
   color?: string;
   cursor?: {
     blockId: string;
@@ -26,7 +29,7 @@ export interface PresenceMetadata {
 
 interface SyncCallbacks {
   onStatusChange?: (status: SyncStatus) => void;
-  onPresence?: (presence: PresenceMetadata) => void;
+  onPresence?: (presence: PresenceMetadata[]) => void;
   onError?: (message: string) => void;
 }
 
@@ -118,7 +121,28 @@ export function connectDocumentSync(
             retryCount = 0;
             setStatus('synced');
           } else if (message.type === 'presence') {
-            callbacks.onPresence?.(message.presence);
+            const rawPresence = message.presence;
+            const incomingUsers: PresenceMetadata[] = Array.isArray(rawPresence)
+              ? rawPresence
+              : Array.isArray(rawPresence?.users)
+                ? rawPresence.users
+                : rawPresence
+                  ? [rawPresence]
+                  : [];
+
+            const uniqueUsers = new Map<string, PresenceMetadata>();
+
+            incomingUsers.forEach((user) => {
+              const key = user.sessionId ||
+                user.userId ||
+                user.email ||
+                user.fullName ||
+                user.userName;
+
+              if (key) uniqueUsers.set(key, user);
+            });
+
+            callbacks.onPresence?.(Array.from(uniqueUsers.values()));
           } else if (message.type === 'error') {
             callbacks.onError?.(
               message.message || 'Synchronization error',

@@ -1,4 +1,4 @@
-﻿
+
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import MemoizedEditorBlock from '../components/MemoizedEditorBlock';
 import { connectDocumentSync, type SyncStatus, type PresenceMetadata } from '../sync/webSocketSync';
@@ -37,6 +37,8 @@ import {
   addParagraph,
   addHeading,
   addBlockAfter,
+  splitBlockAt,
+  mergeWithPreviousParagraph,
   deleteBlock,
   moveBlock,
   updateBlockType,
@@ -75,7 +77,7 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
   const draggedBlockIdRef = useRef(draggedBlockId);
   draggedBlockIdRef.current = draggedBlockId;
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
-  const [presence, setPresence] = useState<PresenceMetadata | null>(null);
+  const [presence, setPresence] = useState<PresenceMetadata[]>([]);
   const pendingEditorSelectionRef = useRef<{ id: string; start: number; end: number; direction: 'forward' | 'backward' | 'none' } | null>(null);
 
   useEffect(() => {
@@ -186,7 +188,10 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
     const ydoc = getYDoc(docId);
 
     return connectDocumentSync(docId, ydoc, documentRevision, {
-      onStatusChange: setSyncStatus,
+      onStatusChange: (status) => {
+        setSyncStatus(status);
+        if (status !== 'synced') setPresence([]);
+      },
       onPresence: setPresence,
       onError: setError,
     });
@@ -577,7 +582,46 @@ function handleAddParagraph() {
     <main>
       <h1>Document Editor</h1>
       <p role="status">Synchronization: {isLocalDemo ? 'Local only' : syncStatus}</p>
-      {presence && <p role="status">Latest collaborator: {presence.userName || presence.userId || 'Connected user'}</p>}
+      {presence.length > 0 && (
+        <div
+          role="status"
+          aria-label="Online users"
+          style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
+        >
+          <span>Online:</span>
+          {presence.slice(0, 4).map((user, index) => {
+            const name = user.fullName || user.userName || user.email || user.userId || 'User';
+            const initials = name
+              .split(/[\s@._-]+/)
+              .filter(Boolean)
+              .slice(0, 2)
+              .map((part) => part[0].toUpperCase())
+              .join('');
+
+            return (
+              <span
+                key={user.sessionId || user.userId || user.email || `${name}-${index}`}
+                title={name}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '50%',
+                  background: user.color || '#52647a',
+                  color: '#fff',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                }}
+              >
+                {initials}
+              </span>
+            );
+          })}
+          {presence.length > 4 && <span>+{presence.length - 4}</span>}
+        </div>
+      )}
 {isLocalDemo && (
   <p role="status">Local Demo Mode - changes are temporary and will not be saved.</p>
 )}
@@ -720,12 +764,51 @@ function handleAddParagraph() {
                           )
                         }
                         onKeyDown={(event) => {
-                          if (
-                            event.key === 'Enter' &&
-                            !event.shiftKey
-                          ) {
+                          if (!docId) return;
+
+                          if (event.key === 'Enter' && !event.shiftKey) {
                             event.preventDefault();
-                            handleAddBlockAfter(block.id);
+                            const newBlockId = splitBlockAt(
+                              getYDoc(docId),
+                              block.id,
+                              event.currentTarget.selectionStart
+                            );
+                            if (!newBlockId) return;
+
+                            setBlocks(getDocumentBlocks(getYDoc(docId)));
+                            window.requestAnimationFrame(() => {
+                              const editor = document.getElementById(
+                                `block-${newBlockId}`
+                              ) as HTMLTextAreaElement | null;
+                              editor?.focus();
+                              editor?.setSelectionRange(0, 0);
+                            });
+                          }
+
+                          if (
+                            event.key === 'Backspace' &&
+                            block.type === 'paragraph' &&
+                            event.currentTarget.selectionStart === 0 &&
+                            event.currentTarget.selectionEnd === 0
+                          ) {
+                            const merged = mergeWithPreviousParagraph(
+                              getYDoc(docId),
+                              block.id
+                            );
+                            if (!merged) return;
+
+                            event.preventDefault();
+                            setBlocks(getDocumentBlocks(getYDoc(docId)));
+                            window.requestAnimationFrame(() => {
+                              const editor = document.getElementById(
+                                `block-${merged.blockId}`
+                              ) as HTMLTextAreaElement | null;
+                              editor?.focus();
+                              editor?.setSelectionRange(
+                                merged.cursorOffset,
+                                merged.cursorOffset
+                              );
+                            });
                           }
                         }}
                         rows={block.type === 'heading' ? 2 : 4}
@@ -923,4 +1006,3 @@ function handleAddParagraph() {
 }
 
 export default EditorPage;
-

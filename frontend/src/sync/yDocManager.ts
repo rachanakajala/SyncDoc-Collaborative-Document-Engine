@@ -468,6 +468,104 @@ export function addBlockAfter(
 
   location.array.insert(location.index + 1, [createBlockMap(newBlock)]);
 }
+function findBlockLocation(
+  blocks: YBlockArray,
+  blockId: string
+): { array: YBlockArray; index: number; block: YBlock } | undefined {
+  const items = blocks.toArray();
+
+  for (let index = 0; index < items.length; index += 1) {
+    const block = items[index];
+
+    if (block.get('id') === blockId) {
+      return { array: blocks, index, block };
+    }
+
+    const children = block.get('children');
+
+    if (children instanceof Y.Array) {
+      const found = findBlockLocation(children as YBlockArray, blockId);
+      if (found) return found;
+    }
+  }
+
+  return undefined;
+}
+
+export function splitBlockAt(
+  doc: Y.Doc,
+  blockId: string,
+  cursorOffset: number
+): string | null {
+  const location = findBlockLocation(getBlocksArray(doc), blockId);
+  if (!location) return null;
+
+  const { block, array, index } = location;
+  const type = block.get('type');
+
+  if (type !== 'paragraph' && type !== 'heading') return null;
+
+  const text = typeof block.get('text') === 'string'
+    ? block.get('text') as string
+    : '';
+
+  const offset = Math.max(0, Math.min(cursorOffset, text.length));
+  const firstText = text.slice(0, offset);
+  const secondText = text.slice(offset);
+  const newBlockId = createBlockId();
+
+  doc.transact(() => {
+    block.set('text', firstText);
+
+    const newBlock: DocumentBlock = {
+      id: newBlockId,
+      type: type as string,
+      text: secondText,
+      ...(typeof block.get('level') === 'number'
+        ? { level: block.get('level') as number }
+        : {}),
+    };
+
+    array.insert(index + 1, [createBlockMap(newBlock)]);
+  }, LOCAL_EDITOR_ORIGIN);
+
+  return newBlockId;
+}
+
+export function mergeWithPreviousParagraph(
+  doc: Y.Doc,
+  blockId: string
+): { blockId: string; cursorOffset: number } | null {
+  const location = findBlockLocation(getBlocksArray(doc), blockId);
+  if (!location || location.index === 0) return null;
+
+  const { array, index, block } = location;
+  const previousBlock = array.get(index - 1);
+
+  if (
+    block.get('type') !== 'paragraph' ||
+    previousBlock.get('type') !== 'paragraph'
+  ) {
+    return null;
+  }
+
+  const previousText = typeof previousBlock.get('text') === 'string'
+    ? previousBlock.get('text') as string
+    : '';
+  const currentText = typeof block.get('text') === 'string'
+    ? block.get('text') as string
+    : '';
+
+  doc.transact(() => {
+    previousBlock.set('text', previousText + currentText);
+    array.delete(index, 1);
+  }, LOCAL_EDITOR_ORIGIN);
+
+  return {
+    blockId: String(previousBlock.get('id')),
+    cursorOffset: previousText.length,
+  };
+}
 export function updateBlockText(
   doc: Y.Doc,
   blockId: string,
@@ -706,6 +804,7 @@ export function destroyYDoc(): void {
 
 
 
+export const LOCAL_EDITOR_ORIGIN = 'local-editor';
 export const REMOTE_UPDATE_ORIGIN = 'ws-remote';
 
 export function subscribeToYDocUpdates(
