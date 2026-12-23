@@ -2,7 +2,6 @@ import {
   REMOTE_UPDATE_ORIGIN,
   subscribeToYDocUpdates,
   applyRemoteYDocUpdate,
-  encodeYDocState,
 } from './yDocManager';
 import syncService from '../services/syncService';
 import type * as Y from 'yjs';
@@ -45,7 +44,8 @@ export function connectDocumentSync(
   revision: number,
   callbacks: SyncCallbacks = {},
 ): () => void {
-  const session = syncService.getSyncSession(docId, revision);
+  void revision;
+
 
   const MAX_RETRIES = 5;
   let socket: WebSocket | null = null;
@@ -85,15 +85,6 @@ export function connectDocumentSync(
 
     currentSocket.onopen = () => {
       if (manuallyClosed || socket !== currentSocket) return;
-
-      currentSocket.send(JSON.stringify({
-        type: 'auth',
-        docId: session.docId,
-        token: session.token,
-        revision: session.revision,
-      }));
-
-      currentSocket.send(toArrayBuffer(encodeYDocState(doc)));
     };
 
     currentSocket.onmessage = async (event: MessageEvent) => {
@@ -117,7 +108,7 @@ export function connectDocumentSync(
         if (typeof event.data === 'string') {
           const message = JSON.parse(event.data);
 
-          if (message.type === 'sync-ready') {
+          if (message.type === 'sync-ready' || message.type === 'LOCK_SNAPSHOT') {
             retryCount = 0;
             setStatus('synced');
           } else if (message.type === 'presence') {

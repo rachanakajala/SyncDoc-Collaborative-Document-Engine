@@ -1,4 +1,4 @@
-﻿export interface SyncSession {
+export interface SyncSession {
   token: string | null;
   docId: string;
   revision: number | null;
@@ -18,8 +18,15 @@ const syncService = {
       import.meta.env.VITE_API_URL || 'http://localhost:8080';
 
     const wsBase = apiUrl.replace(/^http/, 'ws');
+    const token = localStorage.getItem('token');
 
-    return `${wsBase}/ws/sync/${encodeURIComponent(docId)}`;
+    const url = `${wsBase}/ws/sync/${encodeURIComponent(docId)}`;
+
+    if (!token) {
+      return url;
+    }
+
+    return `${url}?token=${encodeURIComponent(token)}`;
   },
 };
 
