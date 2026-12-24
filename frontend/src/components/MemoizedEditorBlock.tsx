@@ -5,6 +5,7 @@ interface MemoizedEditorBlockProps {
   block: DocumentBlock;
   index: number;
   isDragged: boolean;
+  isLocked: boolean;
   docId?: string;
   children: ReactNode;
 }
@@ -21,5 +22,6 @@ export default memo(
     previous.docId === next.docId &&
     previous.index === next.index &&
     previous.isDragged === next.isDragged &&
+    previous.isLocked === next.isLocked &&
     JSON.stringify(previous.block) === JSON.stringify(next.block),
 );

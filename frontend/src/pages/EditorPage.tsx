@@ -1,4 +1,4 @@
-
+import BlockLockIndicator from '../components/BlockLockIndicator';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import MemoizedEditorBlock from '../components/MemoizedEditorBlock';
 import { connectDocumentSync, type SyncStatus, type PresenceMetadata } from '../sync/webSocketSync';
@@ -78,6 +78,21 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
   draggedBlockIdRef.current = draggedBlockId;
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
   const [presence, setPresence] = useState<PresenceMetadata[]>([]);
+const [previewLockedBlocks, setPreviewLockedBlocks] = useState<Set<string>>(new Set());
+
+const togglePreviewLock = (blockId: string) => {
+  setPreviewLockedBlocks((previous) => {
+    const next = new Set(previous);
+
+    if (next.has(blockId)) {
+      next.delete(blockId);
+    } else {
+      next.add(blockId);
+    }
+
+    return next;
+  });
+};
   const pendingEditorSelectionRef = useRef<{ id: string; start: number; end: number; direction: 'forward' | 'backward' | 'none' } | null>(null);
 
   useEffect(() => {
@@ -676,6 +691,7 @@ function handleAddParagraph() {
             blocks.map((block, index) => {
               const listItems = (block.children ?? []) as ListItem[];
               const language = block.language ?? 'javascript';
+      const isPreviewLocked = previewLockedBlocks.has(block.id);
 
               return (
                 <MemoizedEditorBlock
@@ -683,6 +699,7 @@ function handleAddParagraph() {
                   block={block}
                   index={index}
                   isDragged={draggedBlockId === block.id}
+                  isLocked={isPreviewLocked}
                   docId={docId}
                 >
                 <div
@@ -698,6 +715,11 @@ function handleAddParagraph() {
                   }}
                 >
                   <h3>Block {index + 1}</h3>
+            <button type="button" onClick={() => togglePreviewLock(block.id)}>
+              {isPreviewLocked ? 'Unlock Preview' : 'Lock Preview'}
+            </button>
+            {isPreviewLocked && <BlockLockIndicator lockedBy="Preview User" />}
+            <fieldset disabled={isPreviewLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
                   {(block.type === 'paragraph' ||
                     block.type === 'heading') && (
@@ -985,6 +1007,7 @@ function handleAddParagraph() {
                     Add Paragraph Below
                   </button>
 
+                  </fieldset>
                   <hr />
                 </div>
                 </MemoizedEditorBlock>
@@ -1006,3 +1029,8 @@ function handleAddParagraph() {
 }
 
 export default EditorPage;
+
+
+
+
+
