@@ -85,12 +85,31 @@ export function connectDocumentSync(
 
     currentSocket.onopen = () => {
       if (manuallyClosed || socket !== currentSocket) return;
+
+      console.log('[SyncDoc WS] Connected successfully');
+
+      currentSocket.send(
+        JSON.stringify({
+          action: 'SUBSCRIBE_DOC',
+          documentId: docId,
+        })
+      );
+
+      console.log('[SyncDoc WS] SUBSCRIBE_DOC sent');
     };
 
     currentSocket.onmessage = async (event: MessageEvent) => {
       if (manuallyClosed || socket !== currentSocket) return;
 
       try {
+        if (typeof event.data === 'string') {
+          console.log('[SyncDoc WS] Received message:', event.data);
+        } else if (event.data instanceof ArrayBuffer) {
+          console.log('[SyncDoc WS] Received binary frame:', event.data.byteLength, 'bytes');
+        } else if (event.data instanceof Blob) {
+          console.log('[SyncDoc WS] Received Blob:', event.data.size, 'bytes');
+        }
+
         if (event.data instanceof ArrayBuffer) {
           applyRemoteYDocUpdate(doc, new Uint8Array(event.data));
           return;
@@ -147,7 +166,9 @@ export function connectDocumentSync(
       }
     };
 
-    currentSocket.onerror = () => {
+    currentSocket.onerror = (event) => {
+      console.error('[SyncDoc WS] Connection error:', event);
+
       if (
         !manuallyClosed &&
         currentSocket.readyState !== WebSocket.CLOSING &&
@@ -157,7 +178,15 @@ export function connectDocumentSync(
       }
     };
 
-    currentSocket.onclose = () => {
+    currentSocket.onclose = (event) => {
+      console.error(
+        '[SyncDoc WS] Closed:',
+        event.code,
+        event.reason,
+        'Clean:',
+        event.wasClean
+      );
+
       if (manuallyClosed || socket !== currentSocket) return;
 
       if (retryCount < MAX_RETRIES) {

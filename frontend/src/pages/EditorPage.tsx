@@ -77,6 +77,20 @@ const [documentRevision, setDocumentRevision] = useState<number | null>(null);
   const draggedBlockIdRef = useRef(draggedBlockId);
   draggedBlockIdRef.current = draggedBlockId;
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('disconnected');
+  const [isBrowserOnline, setIsBrowserOnline] = useState(navigator.onLine);
+
+  useEffect(() => {
+    const handleOnline = () => setIsBrowserOnline(true);
+    const handleOffline = () => setIsBrowserOnline(false);
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
   const [presence, setPresence] = useState<PresenceMetadata[]>([]);
 const [previewLockedBlocks, setPreviewLockedBlocks] = useState<Set<string>>(new Set());
 
@@ -596,6 +610,24 @@ function handleAddParagraph() {
   return (
     <main>
       <h1>Document Editor</h1>
+      {(!isBrowserOnline || syncStatus === 'reconnecting') && (
+        <div
+          role="alert"
+          style={{
+            padding: '10px 14px',
+            margin: '12px 0',
+            borderRadius: '6px',
+            backgroundColor: '#fff4e5',
+            color: '#8a4b08',
+            border: '1px solid #f5c26b',
+          }}
+        >
+          Connection lost — blocks are read-only while reconnecting.
+        </div>
+      )}
+      {isBrowserOnline && syncStatus === 'synced' && (
+        <p role="status">Connection restored. Document is synced.</p>
+      )}
       <p role="status">Synchronization: {isLocalDemo ? 'Local only' : syncStatus}</p>
       {presence.length > 0 && (
         <div
@@ -704,10 +736,10 @@ function handleAddParagraph() {
                 >
                 <div
                   key={block.id}
-                  draggable
-                  onDragStart={() => handleDragStart(block.id)}
-                  onDragOver={handleDragOver}
-                  onDrop={() => handleDrop(block.id)}
+                  draggable={!isPreviewLocked}
+                  onDragStart={() => !isPreviewLocked && handleDragStart(block.id)}
+                  onDragOver={isPreviewLocked ? undefined : handleDragOver}
+                  onDrop={() => !isPreviewLocked && handleDrop(block.id)}
                   onDragEnd={() => setDraggedBlockId(null)}
                   style={{
                     opacity: draggedBlockId === block.id ? 0.5 : 1,
@@ -719,7 +751,7 @@ function handleAddParagraph() {
               {isPreviewLocked ? 'Unlock Preview' : 'Lock Preview'}
             </button>
             {isPreviewLocked && <BlockLockIndicator lockedBy="Preview User" />}
-            <fieldset disabled={isPreviewLocked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
 
                   {(block.type === 'paragraph' ||
                     block.type === 'heading') && (
@@ -808,7 +840,7 @@ function handleAddParagraph() {
                           }
 
                           if (
-                            event.key === 'Backspace' &&
+                            !isPreviewLocked && event.key === 'Backspace' &&
                             block.type === 'paragraph' &&
                             event.currentTarget.selectionStart === 0 &&
                             event.currentTarget.selectionEnd === 0
@@ -871,7 +903,7 @@ function handleAddParagraph() {
                       </label>
 
                       <textarea
-                        id={`code-${block.id}`}
+                        id={`code-${block.id}`} readOnly={isPreviewLocked}
                         value={block.text}
                         onChange={(event) =>
                           handleBlockChange(
@@ -916,7 +948,7 @@ function handleAddParagraph() {
                           </label>
 
                           <input
-                            id={`item-${item.id}`}
+                            id={`item-${item.id}`} readOnly={isPreviewLocked}
                             value={item.text}
                             onChange={(event) =>
                               handleListItemChange(
@@ -926,13 +958,13 @@ function handleAddParagraph() {
                               )
                             }
                             onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
+                              if (!isPreviewLocked && event.key === 'Enter') {
                                 event.preventDefault();
                                 handleAddListItem(block.id);
                               }
 
                               if (
-                                event.key === 'Backspace' &&
+                                !isPreviewLocked && event.key === 'Backspace' &&
                                 item.text.length === 0
                               ) {
                                 event.preventDefault();
@@ -948,6 +980,7 @@ function handleAddParagraph() {
 
                           <button
                             type="button"
+                            disabled={isPreviewLocked}
                             onClick={() => {
                               if (listItems.length > 1) {
                                 handleListItemBackspace(
@@ -967,6 +1000,7 @@ function handleAddParagraph() {
 
                       <button
                         type="button"
+                        disabled={isPreviewLocked}
                         onClick={() => handleAddListItem(block.id)}
                       >
                         Add List Item
@@ -988,7 +1022,7 @@ function handleAddParagraph() {
                   <button
                     type="button"
                     onClick={() => handleMoveBlock(block.id, 1)}
-                    disabled={index === blocks.length - 1}
+                    disabled={isPreviewLocked || index === blocks.length - 1}
                   >
                     Move Down
                   </button>
@@ -996,6 +1030,7 @@ function handleAddParagraph() {
                   <button
                     type="button"
                     onClick={() => handleDeleteBlock(block.id)}
+                    disabled={isPreviewLocked}
                   >
                     Delete Block
                   </button>
@@ -1003,6 +1038,7 @@ function handleAddParagraph() {
                   <button
                     type="button"
                     onClick={() => handleAddBlockAfter(block.id)}
+                    disabled={isPreviewLocked}
                   >
                     Add Paragraph Below
                   </button>
@@ -1029,8 +1065,3 @@ function handleAddParagraph() {
 }
 
 export default EditorPage;
-
-
-
-
-
