@@ -805,7 +805,7 @@ export function destroyYDoc(): void {
 
 
 export const LOCAL_EDITOR_ORIGIN = 'local-editor';
-export const REMOTE_UPDATE_ORIGIN = 'ws-remote';
+export const REMOTE_UPDATE_ORIGIN = 'remote';
 
 export function subscribeToYDocUpdates(
   doc: Y.Doc,
@@ -829,3 +829,4 @@ export function applyRemoteYDocUpdate(
 export function encodeYDocState(doc: Y.Doc): Uint8Array {
   return Y.encodeStateAsUpdate(doc);
 }
+

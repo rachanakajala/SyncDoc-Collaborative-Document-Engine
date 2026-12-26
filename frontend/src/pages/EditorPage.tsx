@@ -1,7 +1,7 @@
-import BlockLockIndicator from '../components/BlockLockIndicator';
+﻿import BlockLockIndicator from '../components/BlockLockIndicator';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import MemoizedEditorBlock from '../components/MemoizedEditorBlock';
-import { connectDocumentSync, type SyncStatus, type PresenceMetadata } from '../sync/webSocketSync';
+import { connectDocumentSync, type SyncStatus, type PresenceMetadata, type YjsSnapshot } from '../sync/webSocketSync';
 import { useParams } from 'react-router-dom';
 import hljs from 'highlight.js/lib/core';
 import javascript from 'highlight.js/lib/languages/javascript';
@@ -31,6 +31,9 @@ import { useEditor } from '../context/EditorContext';
 
 import {
   getYDoc,
+  hydrateYDocFromAST,
+  type ASTNode as YjsASTNode,
+  REMOTE_UPDATE_ORIGIN,
   getDocumentBlocks,
   getASTFromYDoc,
   updateBlockText,
@@ -110,93 +113,102 @@ const togglePreviewLock = (blockId: string) => {
   const pendingEditorSelectionRef = useRef<{ id: string; start: number; end: number; direction: 'forward' | 'backward' | 'none' } | null>(null);
 
   useEffect(() => {
-    let isMounted = true;
-
-    async function loadDocument() {
-      if (!docId) {
-        setError('Document ID is missing.');
-        setLoading(false);
-        return;
-      }
-
-      try {
-        setActiveDocId(docId);
-        setLoading(true);
-        setError('');
-        setMessage('');
-
-        const ydoc = getYDoc(docId);
-        const document = await documentService.loadDocumentIntoYDoc(docId, ydoc);
-
-        if (isMounted) {
-          setTitle(document.title);
-          setDocumentRevision(document.revision);
-          setBlocks(getDocumentBlocks(ydoc));
-        }
-      } catch {
-        if (isMounted) {
-          const ydoc = getYDoc(docId);
-
-          addHeading(ydoc, 2);
-          let demoBlocks = getDocumentBlocks(ydoc);
-          updateBlockText(
-            ydoc,
-            demoBlocks[0].id,
-            'Welcome to the SyncDoc Editor',
-          );
-
-          addParagraph(ydoc);
-          demoBlocks = getDocumentBlocks(ydoc);
-          updateBlockText(
-            ydoc,
-            demoBlocks[1].id,
-            'This is a local demo document. You can test editing without the backend.',
-          );
-
-          addCodeBlock(ydoc, 'javascript');
-          demoBlocks = getDocumentBlocks(ydoc);
-          const codeBlock = demoBlocks.find(
-            (block) => block.type === 'code_block',
-          );
-          if (codeBlock) {
-            updateBlockText(
-              ydoc,
-              codeBlock.id,
-              'function greet() {\\n  return "Hello SyncDoc!";\\n}',
-            );
-          }
-
-          addBulletList(ydoc);
-          demoBlocks = getDocumentBlocks(ydoc);
-          const listBlock = demoBlocks.find(
-            (block) => block.type === 'bullet_list',
-          );
-          const firstItem = listBlock?.children?.[0] as ListItem | undefined;
-
-          if (listBlock && firstItem) {
-            updateListItem(
-              ydoc,
-              listBlock.id,
-              firstItem.id,
-              'Test bullet list editing',
-            );
-          }
-
-          setTitle('SyncDoc Local Demo');
-          setBlocks(getDocumentBlocks(ydoc));
-          setIsLocalDemo(true);
-          setError('');
-          setMessage('Local demo mode: changes are not saved to the backend.');
-               }
-      } finally {
-        if (isMounted) setLoading(false);
-      }
+    if (!docId) {
+      setError('Document ID is missing.');
+      setLoading(false);
+      return;
     }
 
-    loadDocument();
+    let active = true;
+
+    setActiveDocId(docId);
+    setLoading(true);
+    setError('');
+    setMessage('');
+    setIsLocalDemo(false);
+    setDocumentRevision(null);
+
+    const ydoc = getYDoc(docId);
+
+    const cleanup = connectDocumentSync(docId, ydoc, 0, {
+      onStatusChange: (status) => {
+        if (!active) return;
+
+        setSyncStatus(status);
+
+        if (status !== 'synced') {
+          setPresence([]);
+        }
+
+        if (status === 'error') {
+          setLoading(false);
+        }
+      },
+
+      onPresence: (users) => {
+        if (active) setPresence(users);
+      },
+
+      onError: (errorMessage) => {
+        if (!active) return;
+
+        setError(errorMessage);
+        setLoading(false);
+      },
+
+      onSnapshot: async (snapshot: YjsSnapshot) => {
+        if (!active) return;
+
+        try {
+          const document = await documentService.getDocument(docId);
+
+          if (!active) return;
+
+          if (!document.ast) {
+            throw new Error('The server response does not contain a document AST.');
+          }
+
+          setTitle(document.title);
+          setDocumentRevision(document.revision);
+
+          if (!snapshot.initialized && snapshot.shouldInitialize) {
+            hydrateYDocFromAST(
+              ydoc,
+              document.ast as YjsASTNode,
+            );
+
+            setMessage('Document initialized. Live synchronization is active.');
+          } else if (!snapshot.initialized && !snapshot.shouldInitialize) {
+            setMessage('Waiting for the elected tab to initialize the document.');
+          } else {
+            setMessage('Document synchronized successfully.');
+          }
+
+          setBlocks(getDocumentBlocks(ydoc));
+          setLoading(false);
+
+          console.log('[SyncDoc] Snapshot initialization decision:', {
+            initialized: snapshot.initialized,
+            shouldInitialize: snapshot.shouldInitialize,
+            latestSequence: snapshot.latestSequence,
+          });
+        } catch (error) {
+          if (!active) return;
+
+          setError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load the document after synchronization.',
+          );
+
+          setLoading(false);
+        }
+      },
+    });
 
     return () => {
-      isMounted = false;
+      active = false;
+      cleanup();
     };
   }, [
     docId,
@@ -207,31 +219,13 @@ const togglePreviewLock = (blockId: string) => {
     setError,
     setMessage,
   ]);
-
   useEffect(() => {
-    if (!docId || loading || isLocalDemo || documentRevision === null) {
-      setSyncStatus('disconnected');
-      return;
-    }
-
-    const ydoc = getYDoc(docId);
-
-    return connectDocumentSync(docId, ydoc, documentRevision, {
-      onStatusChange: (status) => {
-        setSyncStatus(status);
-        if (status !== 'synced') setPresence([]);
-      },
-      onPresence: setPresence,
-      onError: setError,
-    });
-  }, [docId, loading, isLocalDemo]);
-  useEffect(() => {
-    if (!docId || loading || isLocalDemo) return;
+    if (!docId || isLocalDemo) return;
 
     const ydoc = getYDoc(docId);
 
     const handleRemoteUpdate = (_update: Uint8Array, origin: unknown) => {
-      if (origin !== 'ws-remote') return;
+      if (origin !== REMOTE_UPDATE_ORIGIN) return;
 
       const activeElement = document.activeElement;
 
@@ -252,7 +246,7 @@ const togglePreviewLock = (blockId: string) => {
     return () => {
       ydoc.off('update', handleRemoteUpdate);
     };
-  }, [docId, loading, isLocalDemo, setBlocks]);
+  }, [docId, isLocalDemo, setBlocks]);
 
   useLayoutEffect(() => {
     const selection = pendingEditorSelectionRef.current;
@@ -622,7 +616,7 @@ function handleAddParagraph() {
             border: '1px solid #f5c26b',
           }}
         >
-          Connection lost — blocks are read-only while reconnecting.
+          Connection lost â€” blocks are read-only while reconnecting.
         </div>
       )}
       {isBrowserOnline && syncStatus === 'synced' && (
@@ -1065,3 +1059,5 @@ function handleAddParagraph() {
 }
 
 export default EditorPage;
+
+
