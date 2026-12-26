@@ -1,4 +1,4 @@
-﻿import BlockLockIndicator from '../components/BlockLockIndicator';
+import BlockLockIndicator from '../components/BlockLockIndicator';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import MemoizedEditorBlock from '../components/MemoizedEditorBlock';
 import { connectDocumentSync, type SyncStatus, type PresenceMetadata, type YjsSnapshot } from '../sync/webSocketSync';
@@ -156,6 +156,39 @@ const togglePreviewLock = (blockId: string) => {
         setLoading(false);
       },
 
+      onDocumentUpdated: async () => {
+        if (!active) return;
+
+        try {
+          const document = await documentService.getDocument(docId);
+
+          if (!active) return;
+
+          if (!document.ast) {
+            throw new Error('The updated document response does not contain an AST.');
+          }
+
+          hydrateYDocFromAST(
+            ydoc,
+            document.ast as YjsASTNode,
+            true,
+          );
+
+          setTitle(document.title);
+          setDocumentRevision(document.revision);
+          setBlocks(getDocumentBlocks(ydoc));
+          setMessage('Document updated from another tab.');
+          setError('');
+        } catch (error) {
+          if (!active) return;
+
+          setError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to refresh the updated document.',
+          );
+        }
+      },
       onSnapshot: async (snapshot: YjsSnapshot) => {
         if (!active) return;
 
@@ -293,7 +326,7 @@ function handleAddParagraph() {
     const updatedBlocks = getDocumentBlocks(ydoc);
     setBlocks(updatedBlocks);
 
-    setMessage('');
+    setMessage(`Paragraph added. Total blocks: ${updatedBlocks.length}`);
     setError('');
   } catch (error) {
     console.error('Failed to add paragraph:', error);
@@ -616,7 +649,7 @@ function handleAddParagraph() {
             border: '1px solid #f5c26b',
           }}
         >
-          Connection lost â€” blocks are read-only while reconnecting.
+          Connection lost — blocks are read-only while reconnecting.
         </div>
       )}
       {isBrowserOnline && syncStatus === 'synced' && (
@@ -1059,5 +1092,7 @@ function handleAddParagraph() {
 }
 
 export default EditorPage;
+
+
 
 

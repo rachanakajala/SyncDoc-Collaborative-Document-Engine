@@ -47,6 +47,7 @@ interface SyncCallbacks {
   onPresence?: (presence: PresenceMetadata[]) => void;
   onError?: (message: string) => void;
   onSnapshot?: (snapshot: YjsSnapshot) => void | Promise<void>;
+  onDocumentUpdated?: () => void | Promise<void>;
 }
 
 const MAX_RETRIES = 5;
@@ -264,6 +265,12 @@ export function connectDocumentSync(
           return;
         }
 
+        if (message.type === 'DOC_UPDATED') {
+          await callbacks.onDocumentUpdated?.();
+          console.log('[SyncDoc WS] REST document update received');
+          return;
+        }
+
         if (message.type === 'presence') {
           const rawPresence = message.presence;
 
@@ -401,3 +408,4 @@ export function connectDocumentSync(
     callbacks.onStatusChange?.('disconnected');
   };
 }
+
